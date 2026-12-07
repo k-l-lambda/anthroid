@@ -21,6 +21,19 @@ class GatewayNoticeFormattingTest {
     }
 
     @Test
+    fun headingAndSendTimeAreSeparableForLayoutsThatEllipsize() {
+        val longTitle = "a very long title ".repeat(20).trim()
+        val notice = GatewayNotice("[openclaw] $longTitle", "Body", "openclaw", ms("2026-11-28 17:01:23"))
+        val now = ms("2026-11-28 20:00:00")
+        assertEquals("［openclaw］$longTitle", notice.displayHeading())
+        assertEquals("17:01:23", notice.displaySendTime(Locale.US, utc, now))
+        // The single-string form is unchanged for accessibility and notification listeners.
+        assertEquals("${notice.displayHeading()} (17:01:23)", notice.displayTitle(Locale.US, utc, now))
+        assertEquals("2026-11-28 17:01:23", notice.displaySendTime(Locale.US, utc, ms("2026-11-29 00:00:00")))
+        assertEquals("Unknown send time", GatewayNotice("Title", "Body").displaySendTime())
+    }
+
+    @Test
     fun olderNoticeKeepsDate() {
         val notice = GatewayNotice("Title", "Body", "Agent", ms("2026-11-27 17:01:23"))
         assertEquals("［Agent］Title (2026-11-27 17:01:23)", notice.displayTitle(Locale.US, utc, ms("2026-11-28 00:00:00")))

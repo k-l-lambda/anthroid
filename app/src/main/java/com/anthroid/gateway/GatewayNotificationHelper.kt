@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import android.view.View
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.anthroid.R
@@ -38,6 +40,9 @@ class GatewayNotificationHelper(private val context: Context) {
         // They must NOT reuse the message range: those deep-link to a remote session,
         // and a push has no session to open.
         private const val STANDALONE_NOTIFICATION_ID = 50999
+        // Body lines in the standalone notice; expanded matches BigTextStyle's usual cap.
+        private const val COLLAPSED_BODY_LINES = 1
+        private const val EXPANDED_BODY_LINES = 9
         const val EXTRA_SESSION_KEY = "gateway_session_key"
         const val EXTRA_QUESTION_ID = "gateway_question_id"
         const val EXTRA_NOTIFICATION_TITLE = "gateway_notification_title"
@@ -284,16 +289,26 @@ class GatewayNotificationHelper(private val context: Context) {
         }
 
         val intent = standaloneNoticeIntent(context, notice)
+        // CANCEL_CURRENT, not UPDATE_CURRENT: a legacy notice omits sender/time extras,
+        // and an updated PendingIntent must never keep the previous notice's values.
+        // Safe because the single standalone id means the old notification is replaced.
         val pendingIntent = PendingIntent.getActivity(
             context, STANDALONE_NOTIFICATION_ID, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID_NOTICE)
             .setSmallIcon(R.drawable.ic_service_notification)
+            // Full composed text for accessibility, notification listeners and any
+            // renderer that ignores custom views. The visible title row is custom.
             .setContentTitle(notice.displayTitle())
             .setContentText(notice.body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(notice.body))
+            // A system title is one ellipsized line, which hid the trailing send time
+            // whenever the title was long. The custom row ellipsizes only the heading.
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(noticeView(notice, COLLAPSED_BODY_LINES))
+            .setCustomBigContentView(noticeView(notice, EXPANDED_BODY_LINES))
+            .setCustomHeadsUpContentView(noticeView(notice, COLLAPSED_BODY_LINES))
             // Source and send time are composed into the title, not separate meta text.
             // Do not add Android's received-at clock alongside the Gateway send time.
             .setShowWhen(false)
@@ -310,6 +325,16 @@ class GatewayNotificationHelper(private val context: Context) {
             Log.w(TAG, "Notification permission not granted: ${e.message}")
         }
     }
+
+    /** Title row (ellipsized heading + full send time) above the notice body. */
+    private fun noticeView(notice: GatewayNotice, maxBodyLines: Int): RemoteViews =
+        RemoteViews(context.packageName, R.layout.notification_gateway_notice).apply {
+            setTextViewText(R.id.gateway_notice_heading, notice.displayHeading())
+            setTextViewText(R.id.gateway_notice_time, "(${notice.displaySendTime()})")
+            setTextViewText(R.id.gateway_notice_body, notice.body)
+            setInt(R.id.gateway_notice_body, "setMaxLines", maxBodyLines)
+            setViewVisibility(R.id.gateway_notice_body, if (notice.body.isBlank()) View.GONE else View.VISIBLE)
+        }
 
     private val questionNotifications = mutableMapOf<String, Int>()
     private var nextQuestionNotificationId = QUESTION_ID_BASE

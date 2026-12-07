@@ -51,7 +51,9 @@ class GatewayManagerTest {
   fun notificationPush_rejectsMalformedMetadataWithoutLosingText() {
     for (metadata in listOf(
       """"sender":null,"sentAtMs":null""",
-      """"sender":{},"sentAtMs":"1700000000123""",
+      // Not a raw string: a raw string ending in a quoted value would swallow the
+      // value's closing quote into the delimiter and yield malformed JSON.
+      "\"sender\":{},\"sentAtMs\":\"1700000000123\"",
       """"sender":"  ","sentAtMs":true""",
       """"sender":42,"sentAtMs":1.5""",
     )) {

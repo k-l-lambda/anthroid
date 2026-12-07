@@ -324,11 +324,18 @@ class MainPagerActivity : AppCompatActivity() {
      * notification itself, so nothing is fetched and this works offline.
      */
     private fun showGatewayNotice(notice: GatewayNotice) {
-        androidx.appcompat.app.AlertDialog.Builder(this)
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(notice.displayTitle())
             .setMessage(notice.body)
             .setPositiveButton(android.R.string.ok, null)
             .show()
+        // AppCompat's DialogTitle is single-line, then two lines, then ellipsized, which
+        // hides the trailing send time of a long title. Let the title wrap in full.
+        dialog.findViewById<android.widget.TextView>(androidx.appcompat.R.id.alertTitle)?.apply {
+            isSingleLine = false
+            maxLines = Int.MAX_VALUE
+            ellipsize = null
+        }
     }
 
     // Question id currently shown in AskUserQuestionActivity, so the result can be
