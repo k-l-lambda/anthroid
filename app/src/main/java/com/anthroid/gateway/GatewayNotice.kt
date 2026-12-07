@@ -17,12 +17,19 @@ data class GatewayNotice(
     val displaySender: String
         get() = sender?.trim()?.takeIf { it.isNotEmpty() } ?: "Unknown sender"
 
-    /** Compose presentation only: keep the original title/body and wire metadata intact. */
+    /**
+     * Compose presentation only: keep the original title/body and wire metadata intact.
+     * Single-line views must not render this as one ellipsized string, or a long title
+     * hides the send time; lay out [displayHeading] and [displaySendTime] separately.
+     */
     fun displayTitle(
         locale: Locale = Locale.getDefault(),
         timeZone: TimeZone = TimeZone.getDefault(),
         nowMs: Long = System.currentTimeMillis(),
-    ): String {
+    ): String = "${displayHeading()} (${displaySendTime(locale, timeZone, nowMs)})"
+
+    /** Sender-prefixed title without the send time; the only part a UI may ellipsize. */
+    fun displayHeading(): String {
         val source = displaySender
         var text = title.trim()
         // Old producers signed their own titles. Strip only a prefix matching the
@@ -31,7 +38,16 @@ data class GatewayNotice(
             val legacyPrefix = listOf("[$source]", "［$source］").firstOrNull { text.startsWith(it) }
             if (legacyPrefix != null) text = text.removePrefix(legacyPrefix).trimStart()
         }
-        val sentTime = sentAtMs?.let { timestamp ->
+        return "［$source］$text"
+    }
+
+    /** Local send time (time only today, date and time otherwise); never ellipsize it. */
+    fun displaySendTime(
+        locale: Locale = Locale.getDefault(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+        nowMs: Long = System.currentTimeMillis(),
+    ): String =
+        sentAtMs?.let { timestamp ->
             val sent = Calendar.getInstance(timeZone, locale).apply { timeInMillis = timestamp }
             val now = Calendar.getInstance(timeZone, locale).apply { timeInMillis = nowMs }
             val sameDay = sent.get(Calendar.ERA) == now.get(Calendar.ERA) &&
@@ -41,8 +57,6 @@ data class GatewayNotice(
                 this.timeZone = timeZone
             }.format(Date(timestamp))
         } ?: "Unknown send time"
-        return "［$source］$text ($sentTime)"
-    }
 
     companion object {
         fun fromJson(payload: JSONObject?): GatewayNotice = GatewayNotice(
