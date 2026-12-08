@@ -1,9 +1,6 @@
 package com.anthroid.gateway
 
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
@@ -46,17 +43,7 @@ data class GatewayNotice(
         locale: Locale = Locale.getDefault(),
         timeZone: TimeZone = TimeZone.getDefault(),
         nowMs: Long = System.currentTimeMillis(),
-    ): String =
-        sentAtMs?.let { timestamp ->
-            val sent = Calendar.getInstance(timeZone, locale).apply { timeInMillis = timestamp }
-            val now = Calendar.getInstance(timeZone, locale).apply { timeInMillis = nowMs }
-            val sameDay = sent.get(Calendar.ERA) == now.get(Calendar.ERA) &&
-                sent.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
-                sent.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
-            SimpleDateFormat(if (sameDay) "HH:mm:ss" else "yyyy-MM-dd HH:mm:ss", locale).apply {
-                this.timeZone = timeZone
-            }.format(Date(timestamp))
-        } ?: "Unknown send time"
+    ): String = NoticeTime.format(sentAtMs, locale, timeZone, nowMs)
 
     companion object {
         fun fromJson(payload: JSONObject?): GatewayNotice = GatewayNotice(

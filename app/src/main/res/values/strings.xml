@@ -101,6 +101,9 @@
     <string name="notification_action_wake_lock">Acquire wakelock</string>
     <string name="notification_action_wake_unlock">Release wakelock</string>
 
+    <!-- Ask user question -->
+    <string name="question_sent_time">Sent %1$s</string>
+
 
 
     <!-- TermuxService -->

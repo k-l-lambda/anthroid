@@ -478,6 +478,10 @@ class MainPagerActivity : AppCompatActivity() {
             val intent = Intent(this@MainPagerActivity, AskUserQuestionActivity::class.java).apply {
                 putExtra(AskUserQuestionActivity.EXTRA_QUESTIONS_JSON, question.questionsJson)
                 putExtra(AskUserQuestionActivity.EXTRA_TOOL_ID, questionId)
+                // Gateway creation time; a new gateway question always carries one.
+                question.createdAtMs?.let {
+                    putExtra(AskUserQuestionActivity.EXTRA_SENT_AT_MS, it)
+                }
                 putExtra("IS_MCP_MODE", false)
             }
             try {
