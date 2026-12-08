@@ -16,6 +16,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
 import com.anthroid.R
+import com.anthroid.gateway.NoticeTime
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,6 +30,8 @@ class AskUserQuestionActivity : AppCompatActivity() {
         private const val TAG = "AskUserQuestionActivity"
         const val EXTRA_QUESTIONS_JSON = "questions_json"
         const val EXTRA_TOOL_ID = "tool_id"
+        /** Gateway question creation time (epoch ms). Absent for local tool questions. */
+        const val EXTRA_SENT_AT_MS = "sent_at_ms"
         const val EXTRA_ANSWERS_JSON = "answers_json"
     }
 
@@ -72,6 +75,7 @@ class AskUserQuestionActivity : AppCompatActivity() {
         questionsContainer = findViewById(R.id.questions_container)
         submitButton = findViewById(R.id.btn_submit)
         cancelButton = findViewById(R.id.btn_cancel)
+        showSentTime(intent)
 
         // Parse questions from intent
         val questionsJson = intent.getStringExtra(EXTRA_QUESTIONS_JSON) ?: "[]"
@@ -90,8 +94,21 @@ class AskUserQuestionActivity : AppCompatActivity() {
         }
     }
 
-    private fun parseQuestions(jsonString: String) {
-        try {
+    /**
+     * Show when the gateway received this question. The time is the gateway record's
+     * createdAtMs and is never reconstructed from the local clock; a question launched
+     * from a local tool has no gateway time and therefore shows no line.
+     */
+    private fun showSentTime(source: Intent) {
+        if (!source.hasExtra(EXTRA_SENT_AT_MS)) return
+        val sentAtMs = source.getLongExtra(EXTRA_SENT_AT_MS, 0L).takeIf { it > 0 } ?: return
+        findViewById<TextView>(R.id.question_sent_time)?.apply {
+            text = getString(R.string.question_sent_time, NoticeTime.format(sentAtMs))
+            visibility = View.VISIBLE
+        }
+    }
+
+    private fun parseQuestions(jsonString: String) {        try {
             val jsonArray = JSONArray(jsonString)
             for (i in 0 until jsonArray.length()) {
                 val qObj = jsonArray.getJSONObject(i)

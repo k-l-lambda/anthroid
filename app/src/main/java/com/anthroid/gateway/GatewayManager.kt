@@ -333,6 +333,11 @@ class GatewayManager(
     val sessionKey: String?,
     val agentId: String?,
     val expiresAtMs: Long,
+    /**
+     * When the gateway created the question, in epoch ms. Null when the record carried
+     * no usable value; the panel then shows an unknown time rather than inventing one.
+     */
+    val createdAtMs: Long? = null,
   ) {
     /** Remaining time before the gateway expires this question on its own. */
     fun remainingMs(nowMs: Long = System.currentTimeMillis()): Long = expiresAtMs - nowMs
@@ -489,6 +494,9 @@ class GatewayManager(
       sessionKey = record.optString("sessionKey", "").takeIf { it.isNotEmpty() },
       agentId = record.optString("agentId", "").takeIf { it.isNotEmpty() },
       expiresAtMs = record.optLong("expiresAtMs", 0L),
+      // question.requested, question.get and question.list all carry the record's
+      // createdAtMs; absent or malformed stays null.
+      createdAtMs = (record.opt("createdAtMs") as? Number)?.toLong()?.takeIf { it > 0 },
     )
   }
 

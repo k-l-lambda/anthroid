@@ -9,6 +9,17 @@
         layout="@layout/partial_primary_toolbar"
         android:id="@+id/partial_primary_toolbar"/>
 
+    <TextView
+        android:id="@+id/question_sent_time"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="8dp"
+        android:textSize="12sp"
+        android:textColor="#66000000"
+        android:visibility="gone" />
+
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="0dp"
