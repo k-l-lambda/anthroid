@@ -104,6 +104,11 @@
     <!-- Ask user question -->
     <string name="question_sent_time">Sent %1$s</string>
 
+    <!-- Cached gateway notices -->
+    <string name="action_notices">Notifications</string>
+    <string name="notice_empty">No notifications yet</string>
+    <string name="notice_kind_question">Question · %1$s</string>
+
 
 
     <!-- TermuxService -->

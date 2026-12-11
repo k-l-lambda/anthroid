@@ -63,4 +63,6 @@
          were mixed before (white vectors, grey system history icon, black-tinted gear). -->
     <color name="header_bg">#1565C0</color>
     <color name="header_content">#FFFFFF</color>
+    <!-- Unread indicator on the notification bell and notice rows. -->
+    <color name="unread_dot">#F44336</color>
 </resources>

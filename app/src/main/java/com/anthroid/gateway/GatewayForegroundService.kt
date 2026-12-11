@@ -287,7 +287,11 @@ class GatewayForegroundService : Service() {
             // Must use the standalone path: showMessageNotification deep-links to a
             // remote session, and a session key of "notification" does not exist on the
             // gateway, so the tap opened an empty session view with no body text.
-            notificationHelper?.showStandaloneNotification(notice)
+            // Cache first so the notification can carry the cache id: a tap on the shade
+            // entry then marks exactly that row read. A push has no session to re-read,
+            // and the shade entry can be dismissed or cleared, so this is the durable copy.
+            val stored = NoticeStore.get(applicationContext).addNotice(notice)
+            notificationHelper?.showStandaloneNotification(notice, stored.id)
         }
 
         // Wire up agent questions. Unlike chat, a question notification is shown even
@@ -301,6 +305,15 @@ class GatewayForegroundService : Service() {
                 headline = headline,
                 body = body,
                 sessionKey = question.sessionKey,
+            )
+            // Questions are cached as read-only history; this callback also fires for the
+            // reconnect backfill (question.list), so missed questions land here too.
+            NoticeStore.get(applicationContext).addQuestion(
+                questionId = question.questionId,
+                headline = headline,
+                body = body,
+                questionsJson = question.questionsJson,
+                sentAtMs = question.createdAtMs,
             )
         }
 

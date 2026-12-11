@@ -23,6 +23,13 @@
         app:iconTint="@color/header_content"
         app:showAsAction="always" />
 
+    <!-- Cached pushes and questions; the red dot is managed in onCreateOptionsMenu. -->
+    <item
+        android:id="@+id/action_notices"
+        android:title="@string/action_notices"
+        app:actionLayout="@layout/menu_action_notices"
+        app:showAsAction="always" />
+
     <item
         android:id="@+id/action_settings"
         android:icon="@drawable/ic_settings"

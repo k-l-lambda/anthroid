@@ -180,6 +180,12 @@
             android:label="Claude has a question"
             android:theme="@style/Theme.TermuxApp.DayNight.DarkActionBar" />
 
+        <activity
+            android:name=".main.NoticeListActivity"
+            android:exported="false"
+            android:label="Notifications"
+            android:theme="@style/Theme.TermuxApp.DayNight.NoActionBar" />
+
         <activity-alias
             android:name=".app.api.file.FileShareReceiverActivity"
             android:exported="true"
