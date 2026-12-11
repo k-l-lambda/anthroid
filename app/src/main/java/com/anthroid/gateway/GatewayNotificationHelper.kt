@@ -49,14 +49,21 @@ class GatewayNotificationHelper(private val context: Context) {
         const val EXTRA_NOTIFICATION_BODY = "gateway_notification_body"
         const val EXTRA_NOTIFICATION_SENDER = "gateway_notification_sender"
         const val EXTRA_NOTIFICATION_SENT_AT_MS = "gateway_notification_sent_at_ms"
+        /** Cache id of the stored copy, so a shade tap can mark exactly that row read. */
+        const val EXTRA_NOTICE_ID = "gateway_notice_id"
 
-        internal fun standaloneNoticeIntent(context: Context, notice: GatewayNotice): Intent =
+        internal fun standaloneNoticeIntent(
+            context: Context,
+            notice: GatewayNotice,
+            noticeId: String? = null,
+        ): Intent =
             Intent(context, MainPagerActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(EXTRA_NOTIFICATION_TITLE, notice.title)
                 putExtra(EXTRA_NOTIFICATION_BODY, notice.body)
                 notice.sender?.let { putExtra(EXTRA_NOTIFICATION_SENDER, it) }
                 notice.sentAtMs?.let { putExtra(EXTRA_NOTIFICATION_SENT_AT_MS, it) }
+                noticeId?.let { putExtra(EXTRA_NOTICE_ID, it) }
             }
 
         /** Consume all notice extras together, including legacy title/body-only intents. */
@@ -274,7 +281,7 @@ class GatewayNotificationHelper(private val context: Context) {
      * not exist on the gateway and the tap opened an empty session view. The body text
      * travels in the intent instead, so the tap can show the text it already delivered.
      */
-    fun showStandaloneNotification(notice: GatewayNotice) {
+    fun showStandaloneNotification(notice: GatewayNotice, noticeId: String? = null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(NotificationManager::class.java)
             if (nm.getNotificationChannel(CHANNEL_ID_NOTICE) == null) {
@@ -288,7 +295,7 @@ class GatewayNotificationHelper(private val context: Context) {
             }
         }
 
-        val intent = standaloneNoticeIntent(context, notice)
+        val intent = standaloneNoticeIntent(context, notice, noticeId)
         // CANCEL_CURRENT, not UPDATE_CURRENT: a legacy notice omits sender/time extras,
         // and an updated PendingIntent must never keep the previous notice's values.
         // Safe because the single standalone id means the old notification is replaced.
@@ -396,6 +403,35 @@ class GatewayNotificationHelper(private val context: Context) {
         val notificationId = questionNotifications.remove(questionId) ?: return
         NotificationManagerCompat.from(context).cancel(notificationId)
         Log.d(TAG, "Question notification cleared: $questionId")
+    }
+
+    /**
+     * Dismiss the shade entry for a push the user just read in the notice list.
+     *
+     * The standalone slot holds only the newest notice, so an older cached entry must not
+     * clear it. A question's notification id lives in an in-memory map that is empty after
+     * a process restart, so the still-posted entries are also matched by their extra.
+     */
+    fun clearStoredNotice(notice: StoredNotice, isNewestNotice: Boolean) {
+        if (notice.kind == StoredNotice.Kind.NOTICE) {
+            if (isNewestNotice) {
+                NotificationManagerCompat.from(context).cancel(STANDALONE_NOTIFICATION_ID)
+                Log.d(TAG, "Standalone notice notification cleared")
+            }
+            return
+        }
+        val questionId = notice.questionId ?: return
+        clearQuestion(questionId)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            // activeNotifications is on the platform service (API 23), not the Compat one.
+            val platform = context.getSystemService(NotificationManager::class.java)
+            platform?.activeNotifications
+                ?.filter { it.notification.extras?.getString(EXTRA_QUESTION_ID) == questionId }
+                ?.forEach {
+                    platform.cancel(it.tag, it.id)
+                    Log.d(TAG, "Question notification ${it.id} cleared by id scan")
+                }
+        }
     }
 
     fun clearSession(sessionKey: String) {

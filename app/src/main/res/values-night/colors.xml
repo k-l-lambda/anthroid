@@ -59,4 +59,5 @@
     <!-- Header (action bar + status bar): dark bar with light content -->
     <color name="header_bg">#1F1F1F</color>
     <color name="header_content">#E5E7EB</color>
+    <color name="unread_dot">#FF6B6B</color>
 </resources>

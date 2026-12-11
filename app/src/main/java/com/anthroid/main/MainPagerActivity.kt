@@ -15,9 +15,13 @@ import android.os.IBinder
 import android.util.Log
 import android.view.Menu
 import android.view.MenuItem
+import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import com.anthroid.R
 import com.anthroid.app.TermuxActivity
@@ -28,10 +32,12 @@ import com.anthroid.claude.AskUserQuestionActivity
 import com.anthroid.claude.CameraCaptureActivity
 import com.anthroid.claude.DebugReceiver
 import com.anthroid.claude.TerminalCommandBridge
+import com.anthroid.gateway.GatewayAnswerMapper
 import com.anthroid.gateway.GatewayForegroundService
 import com.anthroid.gateway.GatewayNotice
 import com.anthroid.gateway.GatewayNotificationHelper
 import com.anthroid.gateway.GatewayManager
+import com.anthroid.gateway.NoticeStore
 import com.anthroid.terminal.TerminalSession
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -51,6 +57,8 @@ class MainPagerActivity : AppCompatActivity() {
 
     private var termuxService: TermuxService? = null
     private var serviceBound = false
+    // Cancelled and restarted because onCreateOptionsMenu runs again on every invalidate.
+    private var noticeBadgeJob: Job? = null
 
     // Permission request launcher
     private val permissionLauncher = registerForActivityResult(
@@ -254,13 +262,20 @@ class MainPagerActivity : AppCompatActivity() {
         val questionId = intent.getStringExtra(GatewayNotificationHelper.EXTRA_QUESTION_ID)
         if (questionId != null) {
             intent.removeExtra(GatewayNotificationHelper.EXTRA_QUESTION_ID)
+            // Opening it from the shade counts as reading it, same as opening from the list.
+            NoticeStore.get(this).markReadByQuestionId(questionId)
             openGatewayQuestion(questionId)
             return
         }
         // A session-less notification (notification.push) carries its own text, because
         // there is no session to open. Show it rather than deep-linking nowhere.
+        val noticeId = intent.getStringExtra(GatewayNotificationHelper.EXTRA_NOTICE_ID)
+        intent.removeExtra(GatewayNotificationHelper.EXTRA_NOTICE_ID)
         val notice = GatewayNotificationHelper.consumeStandaloneNotice(intent)
         if (notice != null) {
+            val store = NoticeStore.get(this)
+            // Notifications posted before the id extra existed fall back to a content match.
+            if (noticeId != null) store.markRead(noticeId) else store.markReadMatching(notice)
             showGatewayNotice(notice)
             return
         }
@@ -388,59 +403,7 @@ class MainPagerActivity : AppCompatActivity() {
         manager: GatewayManager,
     ): Map<String, List<String>>? {
         val pending = manager.getPendingQuestion(questionId) ?: return null
-        return try {
-            val answered = JSONObject(answersJson)
-            val questions = JSONArray(pending.questionsJson)
-            val out = mutableMapOf<String, List<String>>()
-            for (i in 0 until questions.length()) {
-                val q = questions.optJSONObject(i) ?: continue
-                val qid = q.optString("questionId", "").takeIf { it.isNotEmpty() } ?: continue
-                val questionText = q.optString("question", "")
-                val raw = answered.optString(questionText, "")
-                if (raw.isEmpty()) continue
-                val multiSelect = q.optBoolean("multiSelect", false)
-                out[qid] = if (multiSelect) {
-                    splitMultiSelect(raw, q.optJSONArray("options"))
-                } else {
-                    listOf(raw)
-                }
-            }
-            out.takeIf { it.isNotEmpty() }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to map gateway answers for $questionId", e)
-            null
-        }
-    }
-
-    /**
-     * Recover the selected labels from AskUserQuestionActivity's ", "-joined string.
-     *
-     * A naive split on "," is lossy: an option label may itself contain a comma, and
-     * splitting would report two selections that were never offered. Prefer matching
-     * against the question's declared option labels, and fall back to a split only for
-     * the remainder (a free-text "Other" value).
-     */
-    private fun splitMultiSelect(raw: String, options: JSONArray?): List<String> {
-        val labels = mutableListOf<String>()
-        if (options != null) {
-            for (i in 0 until options.length()) {
-                options.optJSONObject(i)?.optString("label", "")
-                    ?.takeIf { it.isNotEmpty() }?.let { labels.add(it) }
-            }
-        }
-        // Longest first so "Ship it now" is matched before "Ship it".
-        labels.sortByDescending { it.length }
-        val selected = mutableListOf<String>()
-        var rest = raw
-        for (label in labels) {
-            val idx = rest.indexOf(label)
-            if (idx < 0) continue
-            selected.add(label)
-            rest = (rest.substring(0, idx) + rest.substring(idx + label.length))
-        }
-        // Whatever is left over is a free-text answer, minus the join separators.
-        rest.split(",").map { it.trim() }.filter { it.isNotEmpty() }.forEach { selected.add(it) }
-        return if (selected.isNotEmpty()) selected else listOf(raw)
+        return GatewayAnswerMapper.map(pending, answersJson)
     }
 
     /**
@@ -527,11 +490,44 @@ class MainPagerActivity : AppCompatActivity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.menu_main, menu)
+        // The bell is a custom action view so it can carry an unread dot; its click is
+        // therefore wired here rather than through onOptionsItemSelected alone.
+        menu.findItem(R.id.action_notices)?.actionView?.setOnClickListener {
+            openNoticeList()
+        }
+        observeUnreadBadge(menu)
         return true
+    }
+
+    private fun openNoticeList() {
+        startActivity(Intent(this, NoticeListActivity::class.java))
+    }
+
+    /**
+     * Keep the bell dot in sync with the cache. repeatOnLifecycle stops the collector
+     * while the activity is not started, so a push received in the background is picked
+     * up when it resumes instead of becoming a leaked listener.
+     */
+    private fun observeUnreadBadge(menu: Menu) {
+        noticeBadgeJob?.cancel()
+        noticeBadgeJob = lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                NoticeStore.get(this@MainPagerActivity).notices.collect { notices ->
+                    val hasUnread = notices.any { !it.read }
+                    menu.findItem(R.id.action_notices)?.actionView
+                        ?.findViewById<View>(R.id.notices_action_dot)
+                        ?.visibility = if (hasUnread) View.VISIBLE else View.GONE
+                }
+            }
+        }
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
+            R.id.action_notices -> {
+                openNoticeList()
+                true
+            }
             R.id.action_terminal -> {
                 startActivity(Intent(this, TermuxActivity::class.java))
                 true

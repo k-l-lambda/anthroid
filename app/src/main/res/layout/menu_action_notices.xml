@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Bell action for the main action bar. The red dot marks unread notices; it is an
+    overlay so the bell keeps its normal size and the dot never shifts the row.
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/notices_action_container"
+    android:layout_width="48dp"
+    android:layout_height="48dp"
+    android:background="?attr/selectableItemBackgroundBorderless"
+    android:clickable="true"
+    android:contentDescription="@string/action_notices"
+    android:focusable="true">
+
+    <ImageView
+        android:id="@+id/notices_action_icon"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_gravity="center"
+        android:src="@drawable/ic_notice_bell"
+        android:tint="@color/header_content"
+        android:importantForAccessibility="no" />
+
+    <View
+        android:id="@+id/notices_action_dot"
+        android:layout_width="8dp"
+        android:layout_height="8dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="10dp"
+        android:layout_marginEnd="10dp"
+        android:background="@drawable/bg_unread_dot"
+        android:visibility="gone" />
+</FrameLayout>
