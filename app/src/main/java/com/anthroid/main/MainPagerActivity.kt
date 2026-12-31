@@ -257,6 +257,18 @@ class MainPagerActivity : AppCompatActivity() {
     }
 
     private fun handleNotificationDeepLink(intent: Intent) {
+        // An askbox thread tap (from the conversation list or its notification)
+        // opens that thread in the remote-agent conversation view.
+        val askboxThreadId = intent.getStringExtra("askbox_thread_id")
+        if (askboxThreadId != null) {
+            intent.removeExtra("askbox_thread_id")
+            val label = intent.getStringExtra("askbox_thread_label") ?: askboxThreadId
+            val fragment = supportFragmentManager.findFragmentById(R.id.fragment_container)
+            if (fragment is ClaudeFragment) {
+                fragment.openAskboxThread(askboxThreadId, label)
+            }
+            return
+        }
         // A question tap takes priority: an agent is blocked on it. Consume the extra
         // so a configuration change or a later onNewIntent cannot reopen the dialog.
         val questionId = intent.getStringExtra(GatewayNotificationHelper.EXTRA_QUESTION_ID)

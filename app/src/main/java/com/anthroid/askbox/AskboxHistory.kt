@@ -162,7 +162,7 @@ class AskboxHistory(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
     fun threads(): List<ThreadSummary> {
         val out = mutableListOf<ThreadSummary>()
         readableDatabase.rawQuery(
-            "SELECT t.id, t.label, t.last_seq, t.read_seq," +
+            "SELECT t.id, t.label, t.last_seq, t.read_seq, t.last_at_ms," +
                 " (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id AND m.seq > t.read_seq" +
                 "   AND m.role = 'agent') AS unread," +
                 " (SELECT body FROM messages m WHERE m.thread_id = t.id ORDER BY seq DESC LIMIT 1) AS preview" +
@@ -177,7 +177,8 @@ class AskboxHistory(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
                         lastSeq = c.getLong(2),
                         readSeq = c.getLong(3),
                         unread = c.getInt(4),
-                        preview = c.getString(5) ?: "",
+                        lastAtMs = c.getLong(5),
+                        preview = c.getString(6) ?: "",
                     )
                 )
             }
@@ -223,6 +224,7 @@ class AskboxHistory(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
         val lastSeq: Long,
         val readSeq: Long,
         val unread: Int,
+        val lastAtMs: Long,
         val preview: String,
     )
 }

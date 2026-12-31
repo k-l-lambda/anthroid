@@ -1419,6 +1419,21 @@ class ClaudeFragment : Fragment() {
         startActivity(intent)
     }
 
+    /**
+     * Open one askbox thread in the conversation view (from the conversation list
+     * or a notification tap). The thread id is a UUID and its label is `host/tmux`.
+     */
+    fun openAskboxThread(threadId: String, label: String) {
+        val session = RemoteSessionInfo(
+            sessionKey = threadId,
+            displayName = label,
+            lastActivity = System.currentTimeMillis(),
+            status = "active",
+            source = RemoteSessionInfo.Source.ASKBOX,
+        )
+        openRemoteAgentView(session)
+    }
+
     private fun openRemoteAgentView(session: RemoteSessionInfo) {
         // Disable outer input while remote agent is open
         inputField.isEnabled = false

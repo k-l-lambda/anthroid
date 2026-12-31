@@ -165,6 +165,9 @@ class RemoteAgentFragment : Fragment() {
                 // Askbox owns focus so its own messages do not re-notify while
                 // this thread is on screen.
                 com.anthroid.gateway.GatewayForegroundService.askboxFocusedThread = sessionKey
+                // A faint blue wash marks an askbox chat as distinct from a
+                // gateway or tmux remote session in the same view.
+                view?.setBackgroundColor(0x143B82F6)
                 viewModel.connectToAskboxThread(sessionKey)
             }
         }

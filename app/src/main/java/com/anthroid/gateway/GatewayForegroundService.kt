@@ -71,6 +71,12 @@ class GatewayForegroundService : Service() {
 
         fun isRunning(): Boolean = instance != null
 
+        /** Cancel the per-thread askbox notification for one conversation. */
+        fun cancelAskboxNotification(context: Context, threadId: String) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            manager.cancel(ASKBOX_NOTIFICATION_BASE + (threadId.hashCode() and 0xFFFF))
+        }
+
         /**
          * Android 16 Live Update (promoted ongoing) mode for the status notification, stored in
          * default prefs. Android 16 has two promotion rule sets (AOSP Notification.java,
@@ -280,6 +286,7 @@ class GatewayForegroundService : Service() {
             val intent = Intent(this, MainPagerActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra("askbox_thread_id", threadId)
+                putExtra("askbox_thread_label", message.displayThread)
             }
             val pending = PendingIntent.getActivity(
                 this,
