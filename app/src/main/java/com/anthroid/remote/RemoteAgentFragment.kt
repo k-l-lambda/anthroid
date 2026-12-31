@@ -218,6 +218,7 @@ class RemoteAgentFragment : Fragment() {
         messageAdapter = MessageAdapter(
             onImageClick = null,
             onToolClick = null,
+            onFailedClick = { message -> viewModel.retryFailed(message.id) },
         )
         val layoutManager = LinearLayoutManager(requireContext()).apply {
             stackFromEnd = true

@@ -30,7 +30,8 @@ import java.util.*
  */
 class MessageAdapter(
     private val onImageClick: ((MessageImage) -> Unit)? = null,
-    private val onToolClick: ((Message) -> Unit)? = null
+    private val onToolClick: ((Message) -> Unit)? = null,
+    private val onFailedClick: ((Message) -> Unit)? = null
 ) : ListAdapter<Message, RecyclerView.ViewHolder>(MessageDiffCallback()) {
 
     companion object {
@@ -68,7 +69,7 @@ class MessageAdapter(
         return when (viewType) {
             VIEW_TYPE_USER -> {
                 val view = LayoutInflater.from(parent.context).inflate(R.layout.item_message_user, parent, false)
-                MessageViewHolder(view, isAssistant = false, onImageClick = onImageClick)
+                MessageViewHolder(view, isAssistant = false, onImageClick = onImageClick, onFailedClick = onFailedClick)
             }
             VIEW_TYPE_TOOL -> {
                 val view = LayoutInflater.from(parent.context).inflate(R.layout.item_message_tool, parent, false)
@@ -76,7 +77,7 @@ class MessageAdapter(
             }
             else -> {
                 val view = LayoutInflater.from(parent.context).inflate(R.layout.item_message_assistant, parent, false)
-                MessageViewHolder(view, isAssistant = true, onImageClick = onImageClick)
+                MessageViewHolder(view, isAssistant = true, onImageClick = onImageClick, onFailedClick = onFailedClick)
             }
         }
     }
@@ -106,7 +107,8 @@ class MessageAdapter(
     class MessageViewHolder(
         itemView: View,
         private val isAssistant: Boolean = false,
-        private val onImageClick: ((MessageImage) -> Unit)? = null
+        private val onImageClick: ((MessageImage) -> Unit)? = null,
+        private val onFailedClick: ((Message) -> Unit)? = null
     ) : RecyclerView.ViewHolder(itemView) {
         private val contentText: TextView = itemView.findViewById(R.id.message_content)
         private val timestampText: TextView = itemView.findViewById(R.id.message_timestamp)
@@ -154,9 +156,17 @@ class MessageAdapter(
                     com.anthroid.askbox.DeliveryState.SENDING -> append(" · sending…")
                     com.anthroid.askbox.DeliveryState.UNREAD -> append(" · unread")
                     com.anthroid.askbox.DeliveryState.READ -> append(" · read")
-                    com.anthroid.askbox.DeliveryState.FAILED -> append(" · failed")
+                    com.anthroid.askbox.DeliveryState.FAILED -> append(" · failed · tap to retry")
                     null -> Unit
                 }
+            }
+            // A failed send is retried by tapping the bubble.
+            if (message.delivery == com.anthroid.askbox.DeliveryState.FAILED && onFailedClick != null) {
+                itemView.setOnClickListener { onFailedClick.invoke(message) }
+                itemView.isClickable = true
+            } else {
+                itemView.setOnClickListener(null)
+                itemView.isClickable = false
             }
         }
 

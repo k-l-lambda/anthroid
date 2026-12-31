@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import com.anthroid.R
 import com.anthroid.accessibility.ScreenAutomationOverlay
 import com.anthroid.askbox.AskboxClient
+import com.anthroid.askbox.AskboxEvents
 import com.anthroid.askbox.AskboxHistory
 import com.anthroid.askbox.AskboxMessage
 import com.anthroid.askbox.AskboxPoller
@@ -272,7 +273,11 @@ class GatewayForegroundService : Service() {
      * the text when no notification is raised.
      */
     private fun deliverAskboxMessages(messages: List<AskboxMessage>) {
-        val focused = askboxFocusedThread
+        // Let an open conversation append the new message without being reopened.
+        AskboxEvents.publish(messages)
+        // A fragment on the back stack keeps the focus flag while the app is in the
+        // background, so only a foreground, visible thread may suppress its own alert.
+        val focused = if (ScreenAutomationOverlay.isAppInForeground) askboxFocusedThread else null
         messages
             .filter { it.sessionId != focused }
             .groupBy { it.sessionId }

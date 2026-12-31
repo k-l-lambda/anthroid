@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.anthroid.askbox.AskboxClient
+import com.anthroid.askbox.AskboxEvents
 import com.anthroid.askbox.AskboxHistory
 import com.anthroid.askbox.AskboxMessage
 import com.anthroid.claude.Message
@@ -258,6 +259,7 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
     // ── askbox Mode ────────────────────────────────────────────────
 
     private var askboxThreadId: String? = null
+    private var askboxEventsJob: Job? = null
 
     /**
      * Render one askbox thread from the phone's own history. The server is only a
@@ -300,6 +302,24 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 messages.lastOrNull()?.let { history.markRead(threadId, it.seq) }
                 _connectionStatus.value = if (messages.isEmpty()) "connected · no messages yet" else "connected"
+                // Live: a reply that arrives while this thread is open is appended
+                // straight away instead of waiting for the thread to be reopened.
+                askboxEventsJob?.cancel()
+                askboxEventsJob = viewModelScope.launch {
+                    AskboxEvents.messages.collect { incoming ->
+                        if (incoming.sessionId != threadId ||
+                            incoming.role != AskboxMessage.ROLE_AGENT) return@collect
+                        if (_messages.value.none { it.id == incoming.id }) {
+                            appendMessage(MessageRole.ASSISTANT, incoming.body, id = incoming.id)
+                        }
+                        val store = AskboxHistory(getApplication())
+                        try {
+                            store.markRead(threadId, incoming.seq)
+                        } finally {
+                            store.close()
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "askbox history load failed: ${e.message}")
                 _connectionStatus.value = "error: ${e.message}"
@@ -314,9 +334,21 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
      * "sending" state — and only an acknowledged row is written to history, so a
      * message can never look received when the server never accepted it.
      */
-    private fun sendAskboxMessage(text: String) {
+    /** Tap on a failed bubble: resend the same message under the same id. */
+    fun retryFailed(messageId: String) {
+        val message = _messages.value.firstOrNull { it.id == messageId } ?: return
+        if (message.delivery != com.anthroid.askbox.DeliveryState.FAILED) return
+        sendAskboxMessage(message.content, existingId = messageId)
+    }
+
+    private fun sendAskboxMessage(text: String, existingId: String? = null) {
         val threadId = askboxThreadId ?: return
-        val outgoing = appendMessage(MessageRole.USER, text, com.anthroid.askbox.DeliveryState.SENDING)
+        val outgoing = if (existingId != null) {
+            updateDelivery(existingId, com.anthroid.askbox.DeliveryState.SENDING)
+            _messages.value.firstOrNull { it.id == existingId } ?: return
+        } else {
+            appendMessage(MessageRole.USER, text, com.anthroid.askbox.DeliveryState.SENDING)
+        }
         _isSending.value = true
         viewModelScope.launch {
             try {
@@ -397,8 +429,9 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
         role: MessageRole,
         content: String,
         delivery: com.anthroid.askbox.DeliveryState? = null,
+        id: String = java.util.UUID.randomUUID().toString(),
     ): Message {
-        val message = Message(role = role, content = content, delivery = delivery)
+        val message = Message(id = id, role = role, content = content, delivery = delivery)
         _messages.value = _messages.value + message
         return message
     }
