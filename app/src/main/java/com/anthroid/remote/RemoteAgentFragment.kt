@@ -168,6 +168,7 @@ class RemoteAgentFragment : Fragment() {
                 // A faint blue wash marks an askbox chat as distinct from a
                 // gateway or tmux remote session in the same view.
                 view?.setBackgroundColor(0x143B82F6)
+                setupMessageList()
                 viewModel.connectToAskboxThread(sessionKey)
             }
         }
@@ -208,16 +209,12 @@ class RemoteAgentFragment : Fragment() {
         statusIndicator.setTextColor(0xFFA7F3D0.toInt()) // light green on dark bg
     }
 
-    private fun setupOpenClawMode(sessionKey: String) {
-        // Light red background for content area (dark tint in night mode); dark red banner
-        view?.setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.remote_openclaw_bg))
-        applyBannerStyle(0xFF7F1D1D.toInt()) // dark red
-
+    /** Shared by every text-conversation mode (gateway and askbox). */
+    private fun setupMessageList() {
         // Show message list, hide terminal
         messageList.visibility = View.VISIBLE
         terminalScroll.visibility = View.GONE
 
-        // Setup RecyclerView with MessageAdapter
         messageAdapter = MessageAdapter(
             onImageClick = null,
             onToolClick = null,
@@ -228,7 +225,6 @@ class RemoteAgentFragment : Fragment() {
         messageList.layoutManager = layoutManager
         messageList.adapter = messageAdapter
 
-        // Observe messages
         viewLifecycleOwner.lifecycleScope.launch {
             viewModel.messages.collectLatest { messages ->
                 messageAdapter.submitList(messages) {
@@ -238,6 +234,14 @@ class RemoteAgentFragment : Fragment() {
                 }
             }
         }
+    }
+
+    private fun setupOpenClawMode(sessionKey: String) {
+        // Light red background for content area (dark tint in night mode); dark red banner
+        view?.setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.remote_openclaw_bg))
+        applyBannerStyle(0xFF7F1D1D.toInt()) // dark red
+
+        setupMessageList()
 
         viewModel.connectToOpenClawSession(sessionKey)
     }

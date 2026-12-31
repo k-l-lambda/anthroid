@@ -176,8 +176,8 @@ class AskboxHistory(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
                         label = c.getString(1) ?: c.getString(0),
                         lastSeq = c.getLong(2),
                         readSeq = c.getLong(3),
-                        unread = c.getInt(4),
-                        lastAtMs = c.getLong(5),
+                        unread = c.getInt(5),
+                        lastAtMs = c.getLong(4),
                         preview = c.getString(6) ?: "",
                     )
                 )
