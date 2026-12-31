@@ -4,6 +4,9 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.anthroid.askbox.AskboxClient
+import com.anthroid.askbox.AskboxHistory
+import com.anthroid.askbox.AskboxMessage
 import com.anthroid.claude.Message
 import com.anthroid.claude.MessageRole
 import com.anthroid.gateway.GatewayForegroundService
@@ -247,7 +250,77 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
         when (mode) {
             RemoteSessionInfo.Source.OPENCLAW -> sendOpenClawMessage(text)
             RemoteSessionInfo.Source.SSH_TMUX -> sendTmuxMessage(text)
+            RemoteSessionInfo.Source.ASKBOX -> sendAskboxMessage(text)
             null -> Log.w(TAG, "sendMessage: no mode set")
+        }
+    }
+
+    // ── askbox Mode ────────────────────────────────────────────────
+
+    private var askboxThreadId: String? = null
+
+    /**
+     * Render one askbox thread from the phone's own history. The server is only a
+     * transport, so the conversation is available offline and survives a restart
+     * as long as the local copy does.
+     */
+    fun connectToAskboxThread(threadId: String) {
+        mode = RemoteSessionInfo.Source.ASKBOX
+        targetSessionKey = threadId
+        askboxThreadId = threadId
+        GatewayForegroundService.askboxFocusedThread = threadId
+
+        val history = AskboxHistory(getApplication())
+        try {
+            val messages = history.messages(threadId)
+            messages.forEach { message ->
+                val role = if (message.role == AskboxMessage.ROLE_DEVICE) MessageRole.USER else MessageRole.ASSISTANT
+                appendMessage(role, message.body)
+            }
+            messages.lastOrNull()?.let { history.markRead(threadId, it.seq) }
+            _connectionStatus.value = if (messages.isEmpty()) "connected · no messages yet" else "connected"
+        } catch (e: Exception) {
+            Log.w(TAG, "askbox history load failed: ${e.message}")
+            _connectionStatus.value = "error: ${e.message}"
+        } finally {
+            history.close()
+        }
+    }
+
+    /**
+     * Post a message into the thread. It is shown immediately — that is the
+     * "sending" state — and only an acknowledged row is written to history, so a
+     * message can never look received when the server never accepted it.
+     */
+    private fun sendAskboxMessage(text: String) {
+        val threadId = askboxThreadId ?: return
+        val outgoing = appendMessage(MessageRole.USER, text, com.anthroid.askbox.DeliveryState.SENDING)
+        _isSending.value = true
+        viewModelScope.launch {
+            try {
+                val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(getApplication())
+                val url = prefs.getString(GatewayForegroundService.PREF_ASKBOX_URL, null)?.trim()
+                val token = prefs.getString(GatewayForegroundService.PREF_ASKBOX_DEVICE_TOKEN, null)?.trim()
+                if (url.isNullOrEmpty() || token.isNullOrEmpty()) {
+                    throw IllegalStateException("askbox is not configured")
+                }
+                val client = AskboxClient.create(getApplication(), url, token)
+                val sent = client.send(threadId, text, java.util.UUID.randomUUID().toString())
+                val history = AskboxHistory(getApplication())
+                try {
+                    history.insertAll(listOf(sent))
+                    history.markRead(threadId, sent.seq)
+                } finally {
+                    history.close()
+                }
+                updateDelivery(outgoing.id, com.anthroid.askbox.DeliveryState.RECEIVED)
+                Log.i(TAG, "askbox send accepted: seq=${sent.seq}")
+            } catch (e: Exception) {
+                Log.w(TAG, "askbox send failed: ${e.message}")
+                updateDelivery(outgoing.id, com.anthroid.askbox.DeliveryState.FAILED)
+            } finally {
+                _isSending.value = false
+            }
         }
     }
 
@@ -298,9 +371,21 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
 
     // ── Helpers ─────────────────────────────────────────────────────
 
-    private fun appendMessage(role: MessageRole, content: String) {
-        val message = Message(role = role, content = content)
+    private fun appendMessage(
+        role: MessageRole,
+        content: String,
+        delivery: com.anthroid.askbox.DeliveryState? = null,
+    ): Message {
+        val message = Message(role = role, content = content, delivery = delivery)
         _messages.value = _messages.value + message
+        return message
+    }
+
+    /** Flip a sent message's tick once the server acknowledges it (or does not). */
+    private fun updateDelivery(messageId: String, state: com.anthroid.askbox.DeliveryState) {
+        _messages.value = _messages.value.map {
+            if (it.id == messageId) it.copy(delivery = state) else it
+        }
     }
 
     /** Append a streaming delta to the last ASSISTANT message (or create one if none exists). */

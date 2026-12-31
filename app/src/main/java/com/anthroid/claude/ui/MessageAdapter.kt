@@ -148,7 +148,15 @@ class MessageAdapter(
             Log.d(TAG, "bind: id=${message.id.take(8)}, len=${message.content.length}, streaming=${message.isStreaming}, thinking=${message.isThinking}, interrupted=${message.isInterrupted}, images=${message.images.size}")
             updateContent(message)
             updateImages(message)
-            timestampText.text = formatTimestamp(message.timestamp)
+            timestampText.text = buildString {
+                append(formatTimestamp(message.timestamp))
+                when (message.delivery) {
+                    com.anthroid.askbox.DeliveryState.SENDING -> append(" · sending…")
+                    com.anthroid.askbox.DeliveryState.RECEIVED -> append(" · sent")
+                    com.anthroid.askbox.DeliveryState.FAILED -> append(" · failed")
+                    null -> Unit
+                }
+            }
         }
 
         fun updateContent(message: Message) {

@@ -13,6 +13,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.anthroid.R
 import com.anthroid.accessibility.ScreenAutomationOverlay
+import com.anthroid.askbox.AskboxClient
+import com.anthroid.askbox.AskboxHistory
+import com.anthroid.askbox.AskboxMessage
+import com.anthroid.askbox.AskboxPoller
 import com.anthroid.main.MainPagerActivity
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +36,12 @@ class GatewayForegroundService : Service() {
         private const val TAG = "GatewayFgService"
         private const val CHANNEL_ID = "gateway_service"
         private const val NOTIFICATION_ID = 60000
+        // askbox: the chat transport that replaced the gateway socket.
+        private const val ASKBOX_CHANNEL_ID = "askbox_messages"
+        private const val ASKBOX_NOTIFICATION_BASE = 61000
+        const val PREF_ASKBOX_ENABLED = "askbox_enabled"
+        const val PREF_ASKBOX_URL = "askbox_url"
+        const val PREF_ASKBOX_DEVICE_TOKEN = "askbox_device_token"
         // Skip exact noise messages from monitoring/heartbeat crons (full match only)
         private val NOISE_MESSAGES = setOf(
             "HEARTBEAT_OK", "PONG", "NO",
@@ -40,6 +50,13 @@ class GatewayForegroundService : Service() {
         /** Session key of the currently open remote OpenClaw view (null if none). */
         @Volatile
         var activeRemoteSessionKey: String? = null
+
+        /**
+         * askbox thread currently on screen. Messages from it are stored but do
+         * not raise a notification — the user is looking at them already.
+         */
+        @Volatile
+        var askboxFocusedThread: String? = null
 
         const val ACTION_START = "com.anthroid.gateway.START"
         const val ACTION_STOP = "com.anthroid.gateway.STOP"
@@ -121,10 +138,17 @@ class GatewayForegroundService : Service() {
     var notificationHelper: GatewayNotificationHelper? = null
         private set
 
+    /** askbox chat transport: drains the queue whether or not a gateway is configured. */
+    var askboxPoller: AskboxPoller? = null
+        private set
+    private var askboxHistory: AskboxHistory? = null
+    private var askboxStatus: String = "Starting..."
+
     override fun onCreate() {
         super.onCreate()
         instance = this
         createServiceChannel()
+        createAskboxChannel()
         notificationHelper = GatewayNotificationHelper(applicationContext)
         Log.i(TAG, "Service created")
     }
@@ -133,14 +157,22 @@ class GatewayForegroundService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 startForeground(NOTIFICATION_ID, createServiceNotification("Connecting..."))
-                val host = intent.getStringExtra(EXTRA_HOST) ?: run {
-                    stopSelf()
-                    return START_NOT_STICKY
+                val host = intent.getStringExtra(EXTRA_HOST)
+                if (host == null) {
+                    // askbox alone is a valid reason to run: the gateway is gone, and
+                    // the chat queue must keep draining without a gateway_host pref.
+                    startAskboxIfConfigured()
+                    if (askboxPoller == null) {
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                } else {
+                    val port = intent.getIntExtra(EXTRA_PORT, 40445)
+                    val token = intent.getStringExtra(EXTRA_TOKEN)
+                    val useTls = intent.getBooleanExtra(EXTRA_USE_TLS, true)
+                    startGateway(host, port, token, useTls)
+                    startAskboxIfConfigured()
                 }
-                val port = intent.getIntExtra(EXTRA_PORT, 40445)
-                val token = intent.getStringExtra(EXTRA_TOKEN)
-                val useTls = intent.getBooleanExtra(EXTRA_USE_TLS, true)
-                startGateway(host, port, token, useTls)
             }
             ACTION_STOP -> stopSelf()
             else -> {
@@ -148,13 +180,13 @@ class GatewayForegroundService : Service() {
                 // Must call startForeground() to avoid ANR on Android 8+.
                 startForeground(NOTIFICATION_ID, createServiceNotification("Reconnecting..."))
                 tryStartGatewayFromPrefs()
+                startAskboxIfConfigured()
             }
         }
         return START_STICKY
     }
 
-    private fun tryStartGatewayFromPrefs() {
-        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+    private fun tryStartGatewayFromPrefs() {        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
         if (!prefs.getBoolean("gateway_enabled", false)) {
             Log.i(TAG, "Auto-restart skipped: gateway_enabled=false")
             return
@@ -172,8 +204,108 @@ class GatewayForegroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // --- askbox: the chat transport that replaced the gateway socket -------------
+
+    /**
+     * Begin draining the askbox queue when the user configured it. Independent of
+     * the gateway: no gateway_host is required, which is what lets the chat work
+     * after the OpenClaw gateway went away.
+     */
+    private fun startAskboxIfConfigured() {
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+        if (!prefs.getBoolean(PREF_ASKBOX_ENABLED, false)) {
+            Log.i(TAG, "askbox disabled")
+            return
+        }
+        val url = prefs.getString(PREF_ASKBOX_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
+        val token = prefs.getString(PREF_ASKBOX_DEVICE_TOKEN, null)?.trim()?.takeIf { it.isNotEmpty() }
+        if (url == null || token == null) {
+            Log.w(TAG, "askbox enabled but url/device token missing")
+            return
+        }
+        if (askboxPoller?.isRunning == true) return
+        startAskbox(url, token)
+    }
+
+    private fun startAskbox(url: String, token: String) {
+        askboxPoller?.stop()
+        val history = askboxHistory ?: AskboxHistory(applicationContext).also { askboxHistory = it }
+        val poller = AskboxPoller(AskboxClient.create(applicationContext, url, token), history)
+        poller.onStatus = { status ->
+            askboxStatus = status
+            updateServiceNotification("Askbox · $status")
+        }
+        poller.onNewMessages = { messages -> deliverAskboxMessages(messages) }
+        poller.focusedThread = askboxFocusedThread
+        poller.start(serviceScope)
+        askboxPoller = poller
+        Log.i(TAG, "askbox polling $url")
+    }
+
+    /**
+     * The notification rule, in one place: a message raises a notification only
+     * when it is unread *and* its thread is not the one on screen. Everything is
+     * already stored by the poller, so the bell and the conversation still have
+     * the text when no notification is raised.
+     */
+    private fun deliverAskboxMessages(messages: List<AskboxMessage>) {
+        val focused = askboxFocusedThread
+        messages
+            .filter { it.sessionId != focused }
+            .groupBy { it.sessionId }
+            .forEach { (threadId, threadMessages) ->
+                showAskboxNotification(threadId, threadMessages.last(), threadMessages.size)
+            }
+    }
+
+    private fun showAskboxNotification(threadId: String, message: AskboxMessage, count: Int) {
+        try {
+            val intent = Intent(this, MainPagerActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("askbox_thread_id", threadId)
+            }
+            val pending = PendingIntent.getActivity(
+                this,
+                threadId.hashCode(),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val text = if (count > 1) "${message.body}\n(+${count - 1} more)" else message.body
+            val notification = NotificationCompat.Builder(this, ASKBOX_CHANNEL_ID)
+                .setContentTitle(message.displayThread)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setSmallIcon(R.drawable.ic_service_notification)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(count > 1)
+                .setContentIntent(pending)
+                .build()
+            getSystemService(NotificationManager::class.java)
+                .notify(ASKBOX_NOTIFICATION_BASE + (threadId.hashCode() and 0xFFFF), notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "askbox notification failed: ${e.message}")
+        }
+    }
+
+    private fun createAskboxChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                ASKBOX_CHANNEL_ID,
+                "Agent messages",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Messages from an agent session (askbox)"
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
     override fun onDestroy() {
         Log.i(TAG, "Service destroyed")
+        askboxPoller?.stop()
+        askboxPoller = null
+        askboxHistory?.close()
+        askboxHistory = null
         gatewayManager?.disconnect()
         gatewayManager = null
         _gatewayManagerFlow.value = null

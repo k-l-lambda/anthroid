@@ -12,7 +12,7 @@ data class RemoteSessionInfo(
     val hostname: String? = null,
     val agentId: String? = null,
 ) {
-    enum class Source { OPENCLAW, SSH_TMUX }
+    enum class Source { OPENCLAW, SSH_TMUX, ASKBOX }
 
     val label: String
         get() = displayName ?: sessionKey
@@ -21,5 +21,6 @@ data class RemoteSessionInfo(
         get() = when (source) {
             Source.OPENCLAW -> "OC"
             Source.SSH_TMUX -> "SSH"
+            Source.ASKBOX -> "BOX"
         }
 }

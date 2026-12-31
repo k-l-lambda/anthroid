@@ -151,6 +151,7 @@ class RemoteAgentFragment : Fragment() {
                 "🦞 $displayName$suffix"
             }
             RemoteSessionInfo.Source.SSH_TMUX -> displayName
+            RemoteSessionInfo.Source.ASKBOX -> "◈ $displayName"
         }
 
         // Setup based on source
@@ -160,6 +161,12 @@ class RemoteAgentFragment : Fragment() {
                 setupOpenClawMode(sessionKey)
             }
             RemoteSessionInfo.Source.SSH_TMUX -> setupSshTmuxMode(sessionKey, hostname ?: "")
+            RemoteSessionInfo.Source.ASKBOX -> {
+                // Askbox owns focus so its own messages do not re-notify while
+                // this thread is on screen.
+                com.anthroid.gateway.GatewayForegroundService.askboxFocusedThread = sessionKey
+                viewModel.connectToAskboxThread(sessionKey)
+            }
         }
 
         // Back button
@@ -418,6 +425,12 @@ class RemoteAgentFragment : Fragment() {
         if (mySessionKey != null && com.anthroid.gateway.GatewayForegroundService.activeRemoteSessionKey == mySessionKey) {
             com.anthroid.gateway.GatewayForegroundService.activeRemoteSessionKey = null
         }
+        // Leaving an askbox thread re-enables notifications for it.
+        if (mySessionKey != null &&
+            com.anthroid.gateway.GatewayForegroundService.askboxFocusedThread == mySessionKey
+        ) {
+            com.anthroid.gateway.GatewayForegroundService.askboxFocusedThread = null
+        }
 
         // Remove scroll listener to avoid leaks
         scrollChangedListener?.let { listener ->
@@ -462,6 +475,24 @@ class RemoteAgentFragment : Fragment() {
                                 val entryInfo = "tmux $sessionHostname, $sessionDisplayName"
                                 val output = content.takeLast(5000)
                                 claudeVm.injectRemoteResult("remote-tmux", entryInfo, output)
+                            }
+                        }
+                        RemoteSessionInfo.Source.ASKBOX -> {
+                            // Same hand-off as the gateway thread: the conversation
+                            // ends up in the main chat as a remote result.
+                            val msgs = viewModel.messages.value
+                            if (msgs.isNotEmpty()) {
+                                val history = msgs.joinToString("\n") { msg ->
+                                    val label = when (msg.role) {
+                                        com.anthroid.claude.MessageRole.USER -> "[user]"
+                                        com.anthroid.claude.MessageRole.ASSISTANT -> "[assistant]"
+                                        else -> "[system]"
+                                    }
+                                    "$label: ${msg.content}"
+                                }.takeLast(5000)
+                                claudeVm.injectRemoteResult(
+                                    "remote-askbox", "askbox $sessionDisplayName", history
+                                )
                             }
                         }
                     }

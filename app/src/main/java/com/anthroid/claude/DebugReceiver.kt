@@ -37,6 +37,7 @@ class DebugReceiver : BroadcastReceiver() {
         const val ACTION_SEND_MESSAGE = "com.anthroid.DEBUG_SEND_MESSAGE"
         const val ACTION_CONFIG_API = "com.anthroid.DEBUG_CONFIG_API"
         const val ACTION_CONFIG_GATEWAY = "com.anthroid.DEBUG_CONFIG_GATEWAY"
+        const val ACTION_CONFIG_ASKBOX = "com.anthroid.DEBUG_CONFIG_ASKBOX"
         const val ACTION_READ_CONVERSATION = "com.anthroid.DEBUG_READ_CONVERSATION"
         const val ACTION_TOOL_CALL = "com.anthroid.TOOL_CALL"
         const val ACTION_OPEN_REMOTE_SESSION = "com.anthroid.DEBUG_OPEN_REMOTE_SESSION"
@@ -53,6 +54,8 @@ class DebugReceiver : BroadcastReceiver() {
         const val EXTRA_GATEWAY_PORT = "port"
         const val EXTRA_GATEWAY_TOKEN = "token"
         const val EXTRA_GATEWAY_USE_TLS = "tls"
+        const val EXTRA_ASKBOX_URL = "url"
+        const val EXTRA_ASKBOX_TOKEN = "token"
 
         // Global event flow for debug messages (one-shot, no replay)
         private val _debugMessageFlow = MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -139,6 +142,7 @@ class DebugReceiver : BroadcastReceiver() {
             ACTION_SEND_MESSAGE -> handleSendMessage(intent)
             ACTION_CONFIG_API -> handleConfigApi(context, intent)
             ACTION_CONFIG_GATEWAY -> handleConfigGateway(context, intent)
+            ACTION_CONFIG_ASKBOX -> handleConfigAskbox(context, intent)
             ACTION_READ_CONVERSATION -> handleReadConversation(context)
             ACTION_TOOL_CALL -> handleToolCall(context, intent)
             ACTION_OPEN_REMOTE_SESSION -> {
@@ -223,6 +227,33 @@ class DebugReceiver : BroadcastReceiver() {
         Log.i(TAG, "Gateway config saved: host=$host, port=$port, tls=$useTls, token=${if (token != null) "(set)" else "(none)"}")
 
         emitGatewayConfig(GatewayConfig(host, port, token, useTls))
+    }
+
+    /**
+     * Configure the askbox chat transport from adb, the same way the gateway was
+     * configured:
+     *
+     *   adb shell am broadcast -a com.anthroid.DEBUG_CONFIG_ASKBOX \
+     *       --es url "https://203.0.113.10/askbox" --es token "<device token>" -p com.anthroid
+     */
+    private fun handleConfigAskbox(context: Context, intent: Intent) {
+        val url = intent.getStringExtra(EXTRA_ASKBOX_URL)?.trim()
+        val token = intent.getStringExtra(EXTRA_ASKBOX_TOKEN)?.trim()
+        if (url.isNullOrBlank() || token.isNullOrBlank()) {
+            Log.w(TAG, "askbox config needs both url and token")
+            return
+        }
+
+        androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+            .edit()
+            .putBoolean(com.anthroid.gateway.GatewayForegroundService.PREF_ASKBOX_ENABLED, true)
+            .putString(com.anthroid.gateway.GatewayForegroundService.PREF_ASKBOX_URL, url)
+            .putString(com.anthroid.gateway.GatewayForegroundService.PREF_ASKBOX_DEVICE_TOKEN, token)
+            .apply()
+
+        Log.i(TAG, "askbox config saved: url=$url, token=(set)")
+        // Starting the service is what begins polling; it needs no gateway config.
+        com.anthroid.gateway.GatewayForegroundService.start(context)
     }
 
     private fun handleReadConversation(context: Context) {

@@ -1726,6 +1726,12 @@ data class Message(
     val role: MessageRole,
     val content: String,
     val timestamp: Long = System.currentTimeMillis(),
+    /**
+     * Delivery state for a message this app sent over askbox: SENDING until the
+     * server acknowledges it, then RECEIVED; FAILED when it never landed.
+     * Null for messages that were not sent on this device.
+     */
+    val delivery: com.anthroid.askbox.DeliveryState? = null,
     val isStreaming: Boolean = false,
     val isError: Boolean = false,
     val isInterrupted: Boolean = false,
