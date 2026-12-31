@@ -295,15 +295,24 @@ class GatewayForegroundService : Service() {
         AskboxEvents.publish(messages)
         // A fragment on the back stack keeps the focus flag while the app is in the
         // background, so only a foreground, visible thread may suppress its own alert.
-        val focused = if (ScreenAutomationOverlay.isAppInForeground) askboxFocusedThread else null
+        // Notify unless this exact thread is on screen with the app in front and the
+        // screen on: a locked/backgrounded phone or any other conversation still alerts.
+        val visibleThread = if (ScreenAutomationOverlay.isAppInForeground && isScreenOn()) {
+            askboxFocusedThread
+        } else null
         messages
-            .filter { it.sessionId != focused }
             .groupBy { it.sessionId }
             .forEach { (threadId, threadMessages) ->
+                if (threadId == visibleThread) return@forEach
                 // A still-open question is what the tap should open, not the chat.
                 val pendingQuestion = threadMessages.lastOrNull { it.isQuestion && it.awaitsAnswer() }
                 showAskboxNotification(threadId, threadMessages.last(), threadMessages.size, pendingQuestion)
             }
+    }
+
+    private fun isScreenOn(): Boolean {
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        return pm?.isInteractive == true
     }
 
     private fun showAskboxNotification(
@@ -616,9 +625,12 @@ class GatewayForegroundService : Service() {
         val showErrorIcon = isOffline || askboxFailed
         val iconRes = if (showErrorIcon) R.drawable.ic_gateway_error_notification
                       else R.drawable.ic_service_notification
+        // With the gateway disabled there is no Online/Offline state to show: only
+        // an askbox connection failure is worth reporting.
+        val contentText = if (gatewayEnabled || askboxFailed) statusText else "Askbox"
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(if (gatewayEnabled) "Anthroid Gateway" else "Anthroid")
-            .setContentText(statusText)
+            .setContentText(contentText)
             .setSmallIcon(iconRes)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
@@ -632,15 +644,17 @@ class GatewayForegroundService : Service() {
                 .setColor(if (showErrorIcon) 0xFFC62828.toInt() else 0xFF2E7D32.toInt())
         }
         if (promotedMode() != PROMOTED_MODE_OFF) {
-            // Status bar chip text of a promoted notification. "Offline" belongs to
-            // the gateway only; askbox reports a failure in the notification text.
+            // Status bar chip text of a promoted notification. Online/Offline belong
+            // to the gateway; with the gateway disabled there is no state to show.
             val chip = when {
                 isOffline -> "Offline"
                 gatewayEnabled -> "Online"
                 askboxFailed -> "Askbox failed"
-                else -> "Online"
+                else -> null
             }
-            builder.addExtras(android.os.Bundle().apply { putString(EXTRA_SHORT_CRITICAL_TEXT, chip) })
+            if (chip != null) {
+                builder.addExtras(android.os.Bundle().apply { putString(EXTRA_SHORT_CRITICAL_TEXT, chip) })
+            }
         }
         return builder.build()
     }
