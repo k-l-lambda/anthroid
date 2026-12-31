@@ -263,6 +263,37 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
 
     private var askboxThreadId: String? = null
     private var askboxEventsJob: Job? = null
+    /** Local bubble id -> server seq, for messages sent while this thread is open. */
+    private val askboxSeqByLocalId = mutableMapOf<String, Long>()
+
+    /**
+     * Re-read the agent's cursor and flip our unread bubbles to read. Called
+     * whenever the agent posts in this thread: a reply means it drained the
+     * thread, so the phone's own messages before it are read even though the
+     * thread is still on screen (the cursor is only otherwise fetched on open).
+     */
+    private suspend fun refreshAskboxReadState(threadId: String) {
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(getApplication())
+        val url = prefs.getString(GatewayForegroundService.PREF_ASKBOX_URL, null)?.trim()
+        val token = prefs.getString(GatewayForegroundService.PREF_ASKBOX_DEVICE_TOKEN, null)?.trim()
+        if (url.isNullOrEmpty() || token.isNullOrEmpty()) return
+        val agentReadSeq = runCatching { AskboxClient.create(getApplication(), url, token).threadInfo(threadId) }
+            .getOrNull()?.optLong("agentReadSeq", 0L) ?: return
+        if (agentReadSeq <= 0) return
+        val history = AskboxHistory(getApplication())
+        try {
+            history.markAgentRead(threadId, agentReadSeq)
+            val readIds = history.messages(threadId).filter { it.readByAgent }.map { it.id }.toSet()
+            _messages.value = _messages.value.map { message ->
+                if (message.delivery != com.anthroid.askbox.DeliveryState.UNREAD) return@map message
+                val seq = askboxSeqByLocalId[message.id]
+                val read = (seq != null && seq <= agentReadSeq) || message.id in readIds
+                if (read) message.copy(delivery = com.anthroid.askbox.DeliveryState.READ) else message
+            }
+        } finally {
+            history.close()
+        }
+    }
 
     /**
      * Render one askbox thread from the phone's own history. The server is only a
@@ -337,6 +368,9 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
                         } finally {
                             store.close()
                         }
+                        // A reply means the agent has drained the thread: our own
+                        // bubbles above it are read now, not still unread.
+                        refreshAskboxReadState(threadId)
                     }
                 }
             } catch (e: Exception) {
@@ -415,6 +449,7 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
                 } finally {
                     history.close()
                 }
+                askboxSeqByLocalId[outgoing.id] = sent.seq
                 updateDelivery(outgoing.id, com.anthroid.askbox.DeliveryState.UNREAD)
                 Log.i(TAG, "askbox send accepted: seq=${sent.seq}")
             } catch (e: Exception) {
