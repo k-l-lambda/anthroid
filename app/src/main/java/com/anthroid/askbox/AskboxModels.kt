@@ -24,6 +24,8 @@ data class AskboxMessage(
     val expiresAtMs: Long? = null,
     val answer: String? = null,
     val answerOptionIndex: Int? = null,
+    /** True once the agent's read cursor has passed this row. */
+    val readByAgent: Boolean = false,
 ) {
     val isMine: Boolean get() = role == ROLE_DEVICE
     val isQuestion: Boolean get() = options.isNotEmpty() || status == STATUS_PENDING
@@ -68,6 +70,7 @@ data class AskboxMessage(
                 expiresAtMs = (obj.opt("expiresAtMs") as? Number)?.toLong()?.takeIf { it > 0 },
                 answer = obj.optString("answer", "").takeIf { it.isNotEmpty() },
                 answerOptionIndex = (obj.opt("answerOptionIndex") as? Number)?.toInt()?.takeIf { it >= 0 },
+                readByAgent = obj.optBoolean("readByAgent", false),
             )
         }
 
@@ -116,8 +119,14 @@ data class AskboxPage(
     val lastAckedCursor: Long,
 )
 
-/** Local delivery state, shown beside a message in the conversation. */
-enum class DeliveryState { SENDING, RECEIVED, FAILED }
+/**
+ * Delivery state shown beside an outgoing message:
+ *  SENDING — the POST is still in flight;
+ *  UNREAD  — the server accepted it, the agent has not drained it yet;
+ *  READ    — the agent's read cursor has passed it;
+ *  FAILED  — the POST never landed.
+ */
+enum class DeliveryState { SENDING, UNREAD, READ, FAILED }
 
 /**
  * A message the phone is writing (or failed to write). It has no server seq yet,

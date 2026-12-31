@@ -18,7 +18,7 @@ class AskboxHistory(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
 
     companion object {
         private const val DB_NAME = "askbox.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val MAX_ROWS = 20000
     }
 
@@ -47,14 +47,19 @@ class AskboxHistory(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
                 status TEXT NOT NULL,
                 options TEXT,
                 expires_at_ms INTEGER,
-                answer TEXT
+                answer TEXT,
+                read_by_agent INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX ix_messages_thread ON messages(thread_id, seq)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE messages ADD COLUMN read_by_agent INTEGER NOT NULL DEFAULT 0")
+        }
+    }
 
     /** Highest server seq stored; the drain cursor after a restart. */
     fun maxSeq(): Long =
@@ -82,9 +87,13 @@ class AskboxHistory(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
                     put("options", if (m.options.isEmpty()) null else JSONArray(m.options).toString())
                     put("expires_at_ms", m.expiresAtMs)
                     put("answer", m.answer)
+                    put("read_by_agent", if (m.readByAgent) 1 else 0)
                 }
                 if (db.insertWithOnConflict("messages", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L) {
                     inserted++
+                } else if (m.readByAgent) {
+                    // The row already exists; the agent has since drained past it.
+                    db.execSQL("UPDATE messages SET read_by_agent = 1 WHERE seq = ?", arrayOf<Any>(m.seq))
                 }
                 val thread = ContentValues().apply {
                     put("id", m.sessionId)
@@ -110,7 +119,7 @@ class AskboxHistory(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
     fun messages(threadId: String, limit: Int = 200): List<AskboxMessage> {
         val out = mutableListOf<AskboxMessage>()
         readableDatabase.rawQuery(
-            "SELECT seq, id, thread_id, role, sender, body, created_at_ms, status, options, expires_at_ms, answer" +
+            "SELECT seq, id, thread_id, role, sender, body, created_at_ms, status, options, expires_at_ms, answer, read_by_agent" +
                 " FROM messages WHERE thread_id = ? ORDER BY seq DESC LIMIT ?",
             arrayOf(threadId, limit.toString()),
         ).use { c ->
@@ -121,10 +130,19 @@ class AskboxHistory(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
 
     fun message(seq: Long): AskboxMessage? =
         readableDatabase.rawQuery(
-            "SELECT seq, id, thread_id, role, sender, body, created_at_ms, status, options, expires_at_ms, answer" +
+            "SELECT seq, id, thread_id, role, sender, body, created_at_ms, status, options, expires_at_ms, answer, read_by_agent" +
                 " FROM messages WHERE seq = ?",
             arrayOf(seq.toString()),
         ).use { c -> if (c.moveToFirst()) readRow(c) else null }
+
+    /** The agent has drained up to [seq] on the server: our rows below it are read. */
+    fun markAgentRead(threadId: String, seq: Long) {
+        if (seq <= 0) return
+        writableDatabase.execSQL(
+            "UPDATE messages SET read_by_agent = 1 WHERE thread_id = ? AND seq <= ?",
+            arrayOf<Any>(threadId, seq),
+        )
+    }
 
     /** Mark a thread read up to [seq]; the bell and its notification follow. */
     fun markRead(threadId: String, seq: Long) {
@@ -207,6 +225,7 @@ class AskboxHistory(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
             options = options,
             expiresAtMs = if (c.isNull(9)) null else c.getLong(9),
             answer = c.getString(10),
+            readByAgent = c.getInt(11) != 0,
         )
     }
 

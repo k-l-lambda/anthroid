@@ -270,20 +270,42 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
         askboxThreadId = threadId
         GatewayForegroundService.askboxFocusedThread = threadId
 
-        val history = AskboxHistory(getApplication())
-        try {
-            val messages = history.messages(threadId)
-            messages.forEach { message ->
-                val role = if (message.role == AskboxMessage.ROLE_DEVICE) MessageRole.USER else MessageRole.ASSISTANT
-                appendMessage(role, message.body)
+        viewModelScope.launch {
+            // The stored copy can be stale: ask the server where the agent's read
+            // cursor is, so opening the thread shows each message's real state.
+            var agentReadSeq = 0L
+            val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(getApplication())
+            val url = prefs.getString(GatewayForegroundService.PREF_ASKBOX_URL, null)?.trim()
+            val token = prefs.getString(GatewayForegroundService.PREF_ASKBOX_DEVICE_TOKEN, null)?.trim()
+            if (!url.isNullOrEmpty() && !token.isNullOrEmpty()) {
+                runCatching { AskboxClient.create(getApplication(), url, token).threadInfo(threadId) }
+                    .getOrNull()
+                    ?.let { agentReadSeq = it.optLong("agentReadSeq", 0L) }
             }
-            messages.lastOrNull()?.let { history.markRead(threadId, it.seq) }
-            _connectionStatus.value = if (messages.isEmpty()) "connected · no messages yet" else "connected"
-        } catch (e: Exception) {
-            Log.w(TAG, "askbox history load failed: ${e.message}")
-            _connectionStatus.value = "error: ${e.message}"
-        } finally {
-            history.close()
+            val history = AskboxHistory(getApplication())
+            try {
+                history.markAgentRead(threadId, agentReadSeq)
+                val messages = history.messages(threadId)
+                messages.forEach { message ->
+                    val role = if (message.role == AskboxMessage.ROLE_DEVICE) MessageRole.USER else MessageRole.ASSISTANT
+                    // Only our own messages carry a receipt: sending -> unread -> read.
+                    val delivery = if (message.role == AskboxMessage.ROLE_DEVICE) {
+                        if (message.readByAgent || message.seq <= agentReadSeq) {
+                            com.anthroid.askbox.DeliveryState.READ
+                        } else {
+                            com.anthroid.askbox.DeliveryState.UNREAD
+                        }
+                    } else null
+                    appendMessage(role, message.body, delivery)
+                }
+                messages.lastOrNull()?.let { history.markRead(threadId, it.seq) }
+                _connectionStatus.value = if (messages.isEmpty()) "connected · no messages yet" else "connected"
+            } catch (e: Exception) {
+                Log.w(TAG, "askbox history load failed: ${e.message}")
+                _connectionStatus.value = "error: ${e.message}"
+            } finally {
+                history.close()
+            }
         }
     }
 
@@ -313,7 +335,7 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
                 } finally {
                     history.close()
                 }
-                updateDelivery(outgoing.id, com.anthroid.askbox.DeliveryState.RECEIVED)
+                updateDelivery(outgoing.id, com.anthroid.askbox.DeliveryState.UNREAD)
                 Log.i(TAG, "askbox send accepted: seq=${sent.seq}")
             } catch (e: Exception) {
                 Log.w(TAG, "askbox send failed: ${e.message}")

@@ -98,6 +98,11 @@ class AskboxClient(
         JSONObject(get("v1/health"))
     }
 
+    /** GET /v1/threads/{id}: label, counts and the agent's read cursor. */
+    suspend fun threadInfo(threadId: String): JSONObject = withContext(Dispatchers.IO) {
+        JSONObject(get("v1/threads/$threadId"))
+    }
+
     override suspend fun inbox(since: Long, waitSeconds: Int): AskboxPage = withContext(Dispatchers.IO) {
         AskboxMessage.pageFromJson(
             get("v1/inbox", mapOf("since" to since.toString(), "wait" to waitSeconds.toString()))

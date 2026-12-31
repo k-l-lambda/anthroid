@@ -152,7 +152,8 @@ class MessageAdapter(
                 append(formatTimestamp(message.timestamp))
                 when (message.delivery) {
                     com.anthroid.askbox.DeliveryState.SENDING -> append(" · sending…")
-                    com.anthroid.askbox.DeliveryState.RECEIVED -> append(" · sent")
+                    com.anthroid.askbox.DeliveryState.UNREAD -> append(" · unread")
+                    com.anthroid.askbox.DeliveryState.READ -> append(" · read")
                     com.anthroid.askbox.DeliveryState.FAILED -> append(" · failed")
                     null -> Unit
                 }
