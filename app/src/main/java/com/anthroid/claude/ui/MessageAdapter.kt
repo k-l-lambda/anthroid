@@ -351,6 +351,7 @@ class MessageAdapter(
                    oldItem.toolName == newItem.toolName &&
                    oldItem.toolInput == newItem.toolInput &&
                    oldItem.toolOutput == newItem.toolOutput &&
+                   oldItem.delivery == newItem.delivery &&
                    oldItem.images == newItem.images
         }
 
