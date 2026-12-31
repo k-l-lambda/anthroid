@@ -199,7 +199,28 @@
         <div class="toolbar">
             <button class="btn btn-primary" onclick="toggleConfigPanel('config-panel')">set_wrapper</button>
             <button class="btn btn-primary" onclick="toggleConfigPanel('gateway-panel')">set-gateway</button>
+            <button class="btn btn-primary" onclick="toggleConfigPanel('askbox-panel')">set-askbox-token</button>
             <button class="btn" onclick="clearEditor()">Clear</button>
+        </div>
+
+        <div class="config-panel" id="askbox-panel">
+            <h3>Askbox Token (/set-askbox-token)</h3>
+            <div class="config-row">
+                <div class="field">
+                    <label>Askbox URL</label>
+                    <input type="text" id="askbox-url" value="" placeholder="https://203.0.113.10/askbox">
+                </div>
+            </div>
+            <div class="config-row">
+                <div class="field">
+                    <label>Device Token</label>
+                    <input type="text" id="askbox-token" placeholder="device token from askboxd device add">
+                </div>
+            </div>
+            <div class="config-actions">
+                <button class="btn btn-primary" onclick="generateAskboxTokenCommand()">Insert Command</button>
+                <button class="btn" onclick="toggleConfigPanel('askbox-panel')">Cancel</button>
+            </div>
         </div>
 
         <div class="config-panel" id="gateway-panel">
@@ -282,6 +303,7 @@
 
     <script>
         const WRAPPER_TEMPLATE = `set_wrapper __BASE_URL__ __AUTH_TOKEN__ __MODEL__`;
+        const ASKBOX_TOKEN_TEMPLATE = `/set-askbox-token __TOKEN__ __URL__`;
 
         let qrCodeInstance = null;
 
@@ -312,6 +334,21 @@
             updateQR();
         }
 
+        function generateAskboxTokenCommand() {
+            const token = document.getElementById('askbox-token').value.trim();
+            const url = document.getElementById('askbox-url').value.trim();
+            if (!token) {
+                alert('Device token is required');
+                return;
+            }
+            let command = ASKBOX_TOKEN_TEMPLATE
+                .replace('__TOKEN__', token)
+                .replace('__URL__', url)
+                .trim();
+            document.getElementById('text-editor').value = command;
+            toggleConfigPanel('askbox-panel');
+            updateQR();
+        }
         function generateWrapperCommand() {
             const baseUrl = document.getElementById('cfg-base-url').value || 'https://api.anthropic.com/';
             const authToken = document.getElementById('cfg-auth-token').value || '__YOUR_API_KEY__';

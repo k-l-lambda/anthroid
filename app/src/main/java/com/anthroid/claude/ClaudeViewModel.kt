@@ -234,6 +234,12 @@ class ClaudeViewModel(application: Application) : AndroidViewModel(application) 
         if (gatewayEnabled && !gatewayHost.isNullOrBlank() && !GatewayForegroundService.isRunning()) {
             Log.i(TAG, "Starting gateway service: $gatewayHost:$gatewayPort (tls=$gatewayUseTls)")
             GatewayForegroundService.start(getApplication(), gatewayHost, gatewayPort, gatewayToken, gatewayUseTls)
+        } else if (!GatewayForegroundService.isRunning() &&
+            prefs.getBoolean(GatewayForegroundService.PREF_ASKBOX_ENABLED, false)) {
+            // askbox alone (gateway disabled): start the poller service, otherwise
+            // nothing drains the queue until the next adb broadcast.
+            Log.i(TAG, "Starting askbox polling service")
+            GatewayForegroundService.startAskbox(getApplication())
         }
     }
 
@@ -1338,6 +1344,11 @@ class ClaudeViewModel(application: Application) : AndroidViewModel(application) 
                 handleSetGateway(args)
                 true
             }
+            "/set-askbox-token" -> {
+                val args = parts.getOrNull(1)?.trim() ?: ""
+                handleSetAskboxToken(args)
+                true
+            }
             else -> false
         }
     }
@@ -1393,6 +1404,36 @@ class ClaudeViewModel(application: Application) : AndroidViewModel(application) 
 
         val masked = if (token != null && token.length > 8) "${token.take(4)}****${token.takeLast(4)}" else token ?: "(auto-auth)"
         appendMessage(MessageRole.SYSTEM,"Gateway set: $host:$port, token=$masked — connecting...")
+    }
+
+    /**
+     * Handle /set-askbox-token <token> [url]
+     * Saves the askbox device token (and optional server URL), enables askbox
+     * and restarts polling.
+     */
+    private fun handleSetAskboxToken(args: String) {
+        if (args.isEmpty()) {
+            appendMessage(MessageRole.SYSTEM, "/set-askbox-token <token> [url]\nExample: /set-askbox-token <device-token> https://host/askbox")
+            return
+        }
+        val argParts = args.split("\\s+".toRegex())
+        val token = argParts[0]
+        val url = argParts.getOrNull(1)?.takeIf { it.startsWith("http") }
+
+        val defaultPrefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(getApplication())
+        val editor = defaultPrefs.edit()
+            .putBoolean(GatewayForegroundService.PREF_ASKBOX_ENABLED, true)
+            .putString(GatewayForegroundService.PREF_ASKBOX_DEVICE_TOKEN, token)
+        if (!url.isNullOrBlank()) editor.putString(GatewayForegroundService.PREF_ASKBOX_URL, url)
+        editor.apply()
+
+        val context = getApplication<Application>()
+        GatewayForegroundService.stopAskbox(context)
+        GatewayForegroundService.startAskbox(context)
+
+        val masked = if (token.length > 8) "${token.take(4)}****${token.takeLast(4)}" else "****"
+        val effectiveUrl = defaultPrefs.getString(GatewayForegroundService.PREF_ASKBOX_URL, null) ?: "(no url set)"
+        appendMessage(MessageRole.SYSTEM, "Askbox token set: $masked, url=$effectiveUrl — polling...")
     }
 
     /**

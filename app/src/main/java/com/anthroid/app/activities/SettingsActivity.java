@@ -120,6 +120,7 @@ public class SettingsActivity extends AppCompatActivity {
             configureOverlayPreference(context);
             configureClearQuickSendPreference(context);
             configureGatewayPreference(context);
+            configureAskboxPreference(context);
 
             new Thread() {
                 @Override
@@ -339,6 +340,56 @@ public class SettingsActivity extends AppCompatActivity {
             } else {
                 pref.setSummary("Service not running");
             }
+        }
+
+        private void configureAskboxPreference(@NonNull Context context) {
+            androidx.preference.EditTextPreference urlPref = findPreference("askbox_url");
+            if (urlPref != null) {
+                urlPref.setSummaryProvider(preference -> {
+                    String val = ((androidx.preference.EditTextPreference) preference).getText();
+                    return (val != null && !val.isEmpty()) ? val : "Not set";
+                });
+            }
+
+            androidx.preference.EditTextPreference tokenPref = findPreference("askbox_device_token");
+            if (tokenPref != null) {
+                tokenPref.setSummaryProvider(preference -> {
+                    String val = ((androidx.preference.EditTextPreference) preference).getText();
+                    if (val != null && val.length() > 8) {
+                        return val.substring(0, 4) + "****" + val.substring(val.length() - 4);
+                    }
+                    return (val != null && !val.isEmpty()) ? "****" : "Not set";
+                });
+            }
+
+            androidx.preference.SwitchPreference enabledPref = findPreference("askbox_enabled");
+            if (enabledPref != null) {
+                enabledPref.setOnPreferenceChangeListener((preference, newValue) -> {
+                    boolean enabled = (boolean) newValue;
+                    if (enabled) {
+                        com.anthroid.gateway.GatewayForegroundService.Companion.startAskbox(context);
+                        Toast.makeText(context, "Askbox polling starting...", Toast.LENGTH_SHORT).show();
+                    } else {
+                        com.anthroid.gateway.GatewayForegroundService.Companion.stopAskbox(context);
+                        Toast.makeText(context, "Askbox polling stopped", Toast.LENGTH_SHORT).show();
+                    }
+                    return true;
+                });
+            }
+
+            // Changing the url or token restarts the poller while askbox is enabled.
+            androidx.preference.Preference.OnPreferenceChangeListener restartPoller = (preference, newValue) -> {
+                androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+                    .edit().putString(preference.getKey(), (String) newValue).apply();
+                if (androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+                        .getBoolean("askbox_enabled", false)) {
+                    com.anthroid.gateway.GatewayForegroundService.Companion.stopAskbox(context);
+                    com.anthroid.gateway.GatewayForegroundService.Companion.startAskbox(context);
+                }
+                return true;
+            };
+            if (urlPref != null) urlPref.setOnPreferenceChangeListener(restartPoller);
+            if (tokenPref != null) tokenPref.setOnPreferenceChangeListener(restartPoller);
         }
 
         private void configureTermuxAPIPreference(@NonNull Context context) {

@@ -148,6 +148,33 @@ class GatewayForegroundService : Service() {
         fun stop(context: Context) {
             context.stopService(Intent(context, GatewayForegroundService::class.java))
         }
+
+        /**
+         * Start only the askbox poller, without (re)connecting the gateway.
+         * Used by the Settings switch, /set-askbox-token and app launch.
+         */
+        fun startAskbox(context: Context) {
+            val intent = Intent(context, GatewayForegroundService::class.java).apply {
+                action = ACTION_START
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        /** Stop askbox polling only; a running gateway connection is left alone. */
+        fun stopAskbox(context: Context) {
+            instance?.stopAskboxPolling()
+        }
+    }
+
+    /** Stop the askbox poller; the service keeps running if the gateway still uses it. */
+    fun stopAskboxPolling() {
+        askboxPoller?.stop()
+        askboxPoller = null
+        if (gatewayManager == null) stopSelf()
     }
 
     /** Disconnect and reconnect using saved prefs. */
@@ -189,7 +216,7 @@ class GatewayForegroundService : Service() {
                     // askbox alone is a valid reason to run: the gateway is gone, and
                     // the chat queue must keep draining without a gateway_host pref.
                     startAskboxIfConfigured()
-                    if (askboxPoller == null) {
+                    if (askboxPoller == null && gatewayManager == null) {
                         stopSelf()
                         return START_NOT_STICKY
                     }

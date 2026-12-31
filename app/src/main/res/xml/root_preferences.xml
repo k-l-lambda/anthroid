@@ -111,6 +111,29 @@
     </PreferenceCategory>
 
     <PreferenceCategory
+        app:title="Askbox Connection">
+
+        <SwitchPreference
+            app:key="askbox_enabled"
+            app:title="Enable Askbox"
+            app:summary="Poll the askbox message queue for two-way chat with agents (works without the gateway)"
+            app:defaultValue="false"/>
+
+        <EditTextPreference
+            app:key="askbox_url"
+            app:title="Askbox URL"
+            app:summary="Base URL of the askbox server"
+            app:dependency="askbox_enabled"/>
+
+        <EditTextPreference
+            app:key="askbox_device_token"
+            app:title="Askbox Device Token"
+            app:summary="Device token issued by the askbox server"
+            app:dependency="askbox_enabled"/>
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
         app:title="Packages">
 
         <Preference
