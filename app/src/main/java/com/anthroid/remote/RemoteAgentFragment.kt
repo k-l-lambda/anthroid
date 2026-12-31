@@ -165,6 +165,8 @@ class RemoteAgentFragment : Fragment() {
                 // Askbox owns focus so its own messages do not re-notify while
                 // this thread is on screen.
                 com.anthroid.gateway.GatewayForegroundService.askboxFocusedThread = sessionKey
+                // The conversation is open now: drop its pending notification.
+                com.anthroid.gateway.GatewayForegroundService.cancelAskboxNotification(requireContext(), sessionKey)
                 // An opaque blue-washed background marks an askbox chat as distinct
                 // from a gateway or tmux session; a translucent colour would let the
                 // local conversation behind the fragment show through.

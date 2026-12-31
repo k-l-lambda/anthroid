@@ -330,7 +330,12 @@ class GatewayForegroundService : Service() {
         messages
             .groupBy { it.sessionId }
             .forEach { (threadId, threadMessages) ->
-                if (threadId == visibleThread) return@forEach
+                if (threadId == visibleThread) {
+                    // The conversation is already on screen: drop any notification
+                    // that was raised before it was opened.
+                    cancelAskboxNotification(this, threadId)
+                    return@forEach
+                }
                 // A still-open question is what the tap should open, not the chat.
                 val pendingQuestion = threadMessages.lastOrNull { it.isQuestion && it.awaitsAnswer() }
                 showAskboxNotification(threadId, threadMessages.last(), threadMessages.size, pendingQuestion)

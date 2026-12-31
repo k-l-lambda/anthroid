@@ -249,6 +249,10 @@ class MainPagerActivity : AppCompatActivity() {
         GatewayForegroundService.instance?.notificationHelper?.clearAll()
         // Clear direct Claude response notification
         NotificationManagerCompat.from(this).cancel(49999)
+        // If an askbox conversation is the one on screen, its alert is stale.
+        GatewayForegroundService.askboxFocusedThread?.let {
+            GatewayForegroundService.cancelAskboxNotification(this, it)
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
