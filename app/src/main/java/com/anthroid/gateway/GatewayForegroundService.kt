@@ -369,7 +369,15 @@ class GatewayForegroundService : Service() {
             val body = question?.body ?: message.body
             val text = if (count > 1) "$body\n(+${count - 1} more)" else body
             val title = if (question != null) "Question · ${message.displayThread}" else message.displayThread
-            val notification = NotificationCompat.Builder(this, ASKBOX_CHANNEL_ID)
+            // A pending question is what the user must answer, so it goes on the
+            // same "Agent Questions" channel the gateway questions use; a plain
+            // message stays on the askbox channel.
+            val channelId = if (question != null) {
+                GatewayNotificationHelper.CHANNEL_ID_QUESTION
+            } else {
+                ASKBOX_CHANNEL_ID
+            }
+            val notification = NotificationCompat.Builder(this, channelId)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
