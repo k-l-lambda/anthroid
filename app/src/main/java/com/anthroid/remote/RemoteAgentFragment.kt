@@ -165,9 +165,10 @@ class RemoteAgentFragment : Fragment() {
                 // Askbox owns focus so its own messages do not re-notify while
                 // this thread is on screen.
                 com.anthroid.gateway.GatewayForegroundService.askboxFocusedThread = sessionKey
-                // A faint blue wash marks an askbox chat as distinct from a
-                // gateway or tmux remote session in the same view.
-                view?.setBackgroundColor(0x143B82F6)
+                // An opaque blue-washed background marks an askbox chat as distinct
+                // from a gateway or tmux session; a translucent colour would let the
+                // local conversation behind the fragment show through.
+                view?.setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.remote_askbox_bg))
                 setupMessageList()
                 viewModel.connectToAskboxThread(sessionKey)
             }
@@ -210,6 +211,43 @@ class RemoteAgentFragment : Fragment() {
     }
 
     /** Shared by every text-conversation mode (gateway and askbox). */
+    private var activeAskboxQuestion: com.anthroid.askbox.AskboxMessage? = null
+
+    private val askboxQuestionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val question = activeAskboxQuestion
+        activeAskboxQuestion = null
+        if (question == null) return@registerForActivityResult
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val answersJson = result.data
+                ?.getStringExtra(com.anthroid.claude.AskUserQuestionActivity.EXTRA_ANSWERS_JSON)
+            if (answersJson != null) viewModel.submitAskboxAnswer(question, answersJson)
+        }
+    }
+
+    /** Tapping a pending question bubble opens the same dialog gateway questions use. */
+    private fun openAskboxQuestionDialog(question: com.anthroid.askbox.AskboxMessage) {
+        activeAskboxQuestion = question
+        val intent = android.content.Intent(
+            requireContext(), com.anthroid.claude.AskUserQuestionActivity::class.java
+        ).apply {
+            putExtra(
+                com.anthroid.claude.AskUserQuestionActivity.EXTRA_QUESTIONS_JSON,
+                com.anthroid.askbox.AskboxMessage.questionsJson(question),
+            )
+            putExtra(com.anthroid.claude.AskUserQuestionActivity.EXTRA_TOOL_ID, question.id)
+            putExtra(com.anthroid.claude.AskUserQuestionActivity.EXTRA_SENT_AT_MS, question.createdAtMs)
+            putExtra("IS_MCP_MODE", false)
+        }
+        try {
+            askboxQuestionLauncher.launch(intent)
+        } catch (e: Exception) {
+            activeAskboxQuestion = null
+            android.util.Log.e(TAG, "Failed to open askbox question dialog: ${e.message}")
+        }
+    }
+
     private fun setupMessageList() {
         // Show message list, hide terminal
         messageList.visibility = View.VISIBLE
@@ -219,12 +257,17 @@ class RemoteAgentFragment : Fragment() {
             onImageClick = null,
             onToolClick = null,
             onFailedClick = { message -> viewModel.retryFailed(message.id) },
+            onMessageClick = { message -> viewModel.onAssistantMessageClick(message.id) },
         )
         val layoutManager = LinearLayoutManager(requireContext()).apply {
             stackFromEnd = true
         }
         messageList.layoutManager = layoutManager
         messageList.adapter = messageAdapter
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewModel.askboxQuestion.collect { question -> openAskboxQuestionDialog(question) }
+        }
 
         viewLifecycleOwner.lifecycleScope.launch {
             viewModel.messages.collectLatest { messages ->

@@ -257,6 +257,14 @@ class MainPagerActivity : AppCompatActivity() {
     }
 
     private fun handleNotificationDeepLink(intent: Intent) {
+        // A tap on an askbox question notification opens the question dialog.
+        val askboxQuestionId = intent.getStringExtra("askbox_question_id")
+        if (askboxQuestionId != null) {
+            intent.removeExtra("askbox_question_id")
+            intent.removeExtra("askbox_thread_id")
+            openAskboxQuestion(askboxQuestionId)
+            return
+        }
         // An askbox thread tap (from the conversation list or its notification)
         // opens that thread in the remote-agent conversation view.
         val askboxThreadId = intent.getStringExtra("askbox_thread_id")
@@ -362,6 +370,66 @@ class MainPagerActivity : AppCompatActivity() {
             isSingleLine = false
             maxLines = Int.MAX_VALUE
             ellipsize = null
+        }
+    }
+
+    // askbox question opened from its notification (or the conversation list).
+    private var activeAskboxQuestionId: String? = null
+
+    private val askboxQuestionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val questionId = activeAskboxQuestionId
+        activeAskboxQuestionId = null
+        if (questionId == null) return@registerForActivityResult
+        if (result.resultCode == RESULT_OK) {
+            val answersJson = result.data?.getStringExtra(AskUserQuestionActivity.EXTRA_ANSWERS_JSON)
+            if (answersJson != null) submitAskboxAnswer(questionId, answersJson)
+        }
+    }
+
+    /** Open a pending askbox question in the same dialog the gateway questions use. */
+    private fun openAskboxQuestion(questionId: String) {
+        val history = com.anthroid.askbox.AskboxHistory(this)
+        val message = try { history.messageById(questionId) } finally { history.close() }
+        if (message == null || !message.isQuestion || !message.awaitsAnswer()) {
+            Log.i(TAG, "askbox question $questionId is no longer pending")
+            android.widget.Toast.makeText(
+                this, "That question is no longer waiting for an answer", android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        GatewayForegroundService.cancelAskboxNotification(this, message.sessionId)
+        activeAskboxQuestionId = questionId
+        val intent = Intent(this, AskUserQuestionActivity::class.java).apply {
+            putExtra(AskUserQuestionActivity.EXTRA_QUESTIONS_JSON, com.anthroid.askbox.AskboxMessage.questionsJson(message))
+            putExtra(AskUserQuestionActivity.EXTRA_TOOL_ID, questionId)
+            putExtra(AskUserQuestionActivity.EXTRA_SENT_AT_MS, message.createdAtMs)
+            putExtra("IS_MCP_MODE", false)
+        }
+        try {
+            askboxQuestionLauncher.launch(intent)
+        } catch (e: Exception) {
+            activeAskboxQuestionId = null
+            Log.e(TAG, "Failed to open askbox question $questionId", e)
+        }
+    }
+
+    private fun submitAskboxAnswer(questionId: String, answersJson: String) {
+        val history = com.anthroid.askbox.AskboxHistory(this)
+        val message = try { history.messageById(questionId) } finally { history.close() }
+        if (message == null) return
+        val parsed = com.anthroid.askbox.AskboxAnswer.fromDialog(message, answersJson) ?: return
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+        val url = prefs.getString(GatewayForegroundService.PREF_ASKBOX_URL, null)?.trim()
+        val token = prefs.getString(GatewayForegroundService.PREF_ASKBOX_DEVICE_TOKEN, null)?.trim()
+        if (url.isNullOrEmpty() || token.isNullOrEmpty()) return
+        lifecycleScope.launch {
+            runCatching {
+                com.anthroid.askbox.AskboxClient.create(this@MainPagerActivity, url, token)
+                    .answer(questionId, parsed.first, parsed.second)
+            }.onSuccess { Log.i(TAG, "Answered askbox question $questionId") }
+                .onFailure { Log.w(TAG, "askbox answer failed: ${it.message}") }
         }
     }
 

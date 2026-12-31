@@ -31,7 +31,8 @@ import java.util.*
 class MessageAdapter(
     private val onImageClick: ((MessageImage) -> Unit)? = null,
     private val onToolClick: ((Message) -> Unit)? = null,
-    private val onFailedClick: ((Message) -> Unit)? = null
+    private val onFailedClick: ((Message) -> Unit)? = null,
+    private val onMessageClick: ((Message) -> Unit)? = null
 ) : ListAdapter<Message, RecyclerView.ViewHolder>(MessageDiffCallback()) {
 
     companion object {
@@ -69,7 +70,7 @@ class MessageAdapter(
         return when (viewType) {
             VIEW_TYPE_USER -> {
                 val view = LayoutInflater.from(parent.context).inflate(R.layout.item_message_user, parent, false)
-                MessageViewHolder(view, isAssistant = false, onImageClick = onImageClick, onFailedClick = onFailedClick)
+                MessageViewHolder(view, isAssistant = false, onImageClick = onImageClick, onFailedClick = onFailedClick, onMessageClick = onMessageClick)
             }
             VIEW_TYPE_TOOL -> {
                 val view = LayoutInflater.from(parent.context).inflate(R.layout.item_message_tool, parent, false)
@@ -77,7 +78,7 @@ class MessageAdapter(
             }
             else -> {
                 val view = LayoutInflater.from(parent.context).inflate(R.layout.item_message_assistant, parent, false)
-                MessageViewHolder(view, isAssistant = true, onImageClick = onImageClick, onFailedClick = onFailedClick)
+                MessageViewHolder(view, isAssistant = true, onImageClick = onImageClick, onFailedClick = onFailedClick, onMessageClick = onMessageClick)
             }
         }
     }
@@ -108,7 +109,8 @@ class MessageAdapter(
         itemView: View,
         private val isAssistant: Boolean = false,
         private val onImageClick: ((MessageImage) -> Unit)? = null,
-        private val onFailedClick: ((Message) -> Unit)? = null
+        private val onFailedClick: ((Message) -> Unit)? = null,
+        private val onMessageClick: ((Message) -> Unit)? = null
     ) : RecyclerView.ViewHolder(itemView) {
         private val contentText: TextView = itemView.findViewById(R.id.message_content)
         private val timestampText: TextView = itemView.findViewById(R.id.message_timestamp)
@@ -160,13 +162,21 @@ class MessageAdapter(
                     null -> Unit
                 }
             }
-            // A failed send is retried by tapping the bubble.
-            if (message.delivery == com.anthroid.askbox.DeliveryState.FAILED && onFailedClick != null) {
-                itemView.setOnClickListener { onFailedClick.invoke(message) }
-                itemView.isClickable = true
-            } else {
-                itemView.setOnClickListener(null)
-                itemView.isClickable = false
+            // A failed send is retried by tapping the bubble; any other bubble
+            // with a click handler (a question) opens its dialog.
+            when {
+                message.delivery == com.anthroid.askbox.DeliveryState.FAILED && onFailedClick != null -> {
+                    itemView.setOnClickListener { onFailedClick.invoke(message) }
+                    itemView.isClickable = true
+                }
+                onMessageClick != null -> {
+                    itemView.setOnClickListener { onMessageClick.invoke(message) }
+                    itemView.isClickable = true
+                }
+                else -> {
+                    itemView.setOnClickListener(null)
+                    itemView.isClickable = false
+                }
             }
         }
 

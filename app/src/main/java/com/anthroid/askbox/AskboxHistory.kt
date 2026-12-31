@@ -128,6 +128,14 @@ class AskboxHistory(context: Context) : SQLiteOpenHelper(context, DB_NAME, null,
         return out.asReversed()
     }
 
+    /** Look a message up by its server id (question taps carry the id). */
+    fun messageById(id: String): AskboxMessage? =
+        readableDatabase.rawQuery(
+            "SELECT seq, id, thread_id, role, sender, body, created_at_ms, status, options, expires_at_ms, answer, read_by_agent" +
+                " FROM messages WHERE id = ? LIMIT 1",
+            arrayOf(id),
+        ).use { c -> if (c.moveToFirst()) readRow(c) else null }
+
     fun message(seq: Long): AskboxMessage? =
         readableDatabase.rawQuery(
             "SELECT seq, id, thread_id, role, sender, body, created_at_ms, status, options, expires_at_ms, answer, read_by_agent" +

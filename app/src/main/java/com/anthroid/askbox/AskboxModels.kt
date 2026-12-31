@@ -26,9 +26,14 @@ data class AskboxMessage(
     val answerOptionIndex: Int? = null,
     /** True once the agent's read cursor has passed this row. */
     val readByAgent: Boolean = false,
+    /** Server flag: this row was sent as a question (options column present). */
+    val question: Boolean = false,
 ) {
     val isMine: Boolean get() = role == ROLE_DEVICE
-    val isQuestion: Boolean get() = options.isNotEmpty() || status == STATUS_PENDING
+
+    /** A question is pending/answered/expired/cancelled, or carries options. */
+    val isQuestion: Boolean
+        get() = question || options.isNotEmpty() || status != STATUS_SENT
 
     /** Still answerable: the agent is blocked on this message. */
     fun awaitsAnswer(nowMs: Long = System.currentTimeMillis()): Boolean =
@@ -71,6 +76,7 @@ data class AskboxMessage(
                 answer = obj.optString("answer", "").takeIf { it.isNotEmpty() },
                 answerOptionIndex = (obj.opt("answerOptionIndex") as? Number)?.toInt()?.takeIf { it >= 0 },
                 readByAgent = obj.optBoolean("readByAgent", false),
+                question = obj.optBoolean("isQuestion", false),
             )
         }
 

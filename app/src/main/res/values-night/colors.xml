@@ -55,6 +55,7 @@
     <color name="icon_accent">#7AA2FF</color>
     <color name="remote_header_bg">#1F1F1F</color>
     <color name="remote_openclaw_bg">#1F1416</color>
+    <color name="remote_askbox_bg">#151B24</color>
 
     <!-- Header (action bar + status bar): dark bar with light content -->
     <color name="header_bg">#1F1F1F</color>

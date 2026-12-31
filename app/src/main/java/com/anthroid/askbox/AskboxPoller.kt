@@ -31,6 +31,8 @@ class AskboxPoller(
         private const val TAG = "AskboxPoller"
         const val MIN_ACTIVE_INTERVAL_MS = 5_000L
         const val MAX_IDLE_INTERVAL_MS = 120_000L
+        /** While a conversation is on screen, never wait longer than this. */
+        const val FOREGROUND_MAX_INTERVAL_MS = 10_000L
         const val PENDING_WAIT_S = 25
     }
 
@@ -41,6 +43,9 @@ class AskboxPoller(
 
     /** Thread currently on screen; messages from it do not raise a notification. */
     @Volatile var focusedThread: String? = null
+
+    /** True while a conversation is on screen in the foreground. */
+    @Volatile var inForeground: (() -> Boolean)? = null
 
     private var job: Job? = null
     private var interval = MIN_ACTIVE_INTERVAL_MS
@@ -81,10 +86,12 @@ class AskboxPoller(
                     since = next
                     gateway.ack(next)
                 }
+                val cap = if (inForeground?.invoke() == true) FOREGROUND_MAX_INTERVAL_MS else MAX_IDLE_INTERVAL_MS
                 onStatus?.invoke("Connected · next poll ${interval / 1000}s")
                 if (wait == 0 && page.items.isEmpty()) {
+                    interval = interval.coerceAtMost(cap)
                     delay(interval)
-                    interval = (interval * 2).coerceAtMost(MAX_IDLE_INTERVAL_MS)
+                    interval = (interval * 2).coerceAtMost(cap)
                 } else if (wait == 0) {
                     delay(500)
                 }
@@ -93,7 +100,7 @@ class AskboxPoller(
                 throw cancelled
             } catch (err: Throwable) {
                 val reason = err.message ?: err.javaClass.simpleName
-                onStatus?.invoke("Offline: $reason")
+                onStatus?.invoke("connection failed: $reason")
                 Log.w(TAG, "Poll failed: $reason")
                 delay(interval)
                 interval = (interval * 2).coerceAtMost(MAX_IDLE_INTERVAL_MS)

@@ -72,6 +72,9 @@ class GatewayForegroundService : Service() {
 
         fun isRunning(): Boolean = instance != null
 
+        /** Name for the status text a failed send/poll reports. */
+        const val ASKBOX_CONNECTION_FAILED = "connection failed"
+
         /** Cancel the per-thread askbox notification for one conversation. */
         fun cancelAskboxNotification(context: Context, threadId: String) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -261,6 +264,8 @@ class GatewayForegroundService : Service() {
         }
         poller.onNewMessages = { messages -> deliverAskboxMessages(messages) }
         poller.focusedThread = askboxFocusedThread
+        // A conversation on screen keeps the poll quick (10 s cap); background idles to 120 s.
+        poller.inForeground = { ScreenAutomationOverlay.isAppInForeground && askboxFocusedThread != null }
         poller.start(serviceScope)
         askboxPoller = poller
         Log.i(TAG, "askbox polling $url")
@@ -272,6 +277,19 @@ class GatewayForegroundService : Service() {
      * already stored by the poller, so the bell and the conversation still have
      * the text when no notification is raised.
      */
+    /** A send over askbox failed: show the connection-failed state in the status bar. */
+    fun reportAskboxConnectionFailure(reason: String) {
+        askboxStatus = "$ASKBOX_CONNECTION_FAILED: $reason"
+        updateServiceNotification("Askbox · $askboxStatus")
+    }
+
+    /** Opening the conversation that holds the failed message dismisses the reminder. */
+    fun clearAskboxConnectionFailure() {
+        if (!askboxStatus.startsWith(ASKBOX_CONNECTION_FAILED)) return
+        askboxStatus = "Connected"
+        updateServiceNotification("Askbox · $askboxStatus")
+    }
+
     private fun deliverAskboxMessages(messages: List<AskboxMessage>) {
         // Let an open conversation append the new message without being reopened.
         AskboxEvents.publish(messages)
@@ -282,16 +300,24 @@ class GatewayForegroundService : Service() {
             .filter { it.sessionId != focused }
             .groupBy { it.sessionId }
             .forEach { (threadId, threadMessages) ->
-                showAskboxNotification(threadId, threadMessages.last(), threadMessages.size)
+                // A still-open question is what the tap should open, not the chat.
+                val pendingQuestion = threadMessages.lastOrNull { it.isQuestion && it.awaitsAnswer() }
+                showAskboxNotification(threadId, threadMessages.last(), threadMessages.size, pendingQuestion)
             }
     }
 
-    private fun showAskboxNotification(threadId: String, message: AskboxMessage, count: Int) {
+    private fun showAskboxNotification(
+        threadId: String,
+        message: AskboxMessage,
+        count: Int,
+        question: AskboxMessage? = null,
+    ) {
         try {
             val intent = Intent(this, MainPagerActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra("askbox_thread_id", threadId)
                 putExtra("askbox_thread_label", message.displayThread)
+                question?.let { putExtra("askbox_question_id", it.id) }
             }
             val pending = PendingIntent.getActivity(
                 this,
@@ -299,9 +325,11 @@ class GatewayForegroundService : Service() {
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val text = if (count > 1) "${message.body}\n(+${count - 1} more)" else message.body
+            val body = question?.body ?: message.body
+            val text = if (count > 1) "$body\n(+${count - 1} more)" else body
+            val title = if (question != null) "Question · ${message.displayThread}" else message.displayThread
             val notification = NotificationCompat.Builder(this, ASKBOX_CHANNEL_ID)
-                .setContentTitle(message.displayThread)
+                .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setSmallIcon(R.drawable.ic_service_notification)
@@ -578,11 +606,18 @@ class GatewayForegroundService : Service() {
             this, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val isConnected = statusText.startsWith("Connected")
-        val iconRes = if (isConnected) R.drawable.ic_service_notification
-                      else R.drawable.ic_gateway_error_notification
+        val gatewayEnabled = androidx.preference.PreferenceManager
+            .getDefaultSharedPreferences(this).getBoolean("gateway_enabled", false)
+        val isConnected = statusText.contains("Connected")
+        val askboxFailed = statusText.contains("connection failed", ignoreCase = true)
+        // Offline is a gateway state: with the gateway disabled the status bar must
+        // not show "Offline" or the closed-eye icon just because askbox is starting.
+        val isOffline = gatewayEnabled && !isConnected
+        val showErrorIcon = isOffline || askboxFailed
+        val iconRes = if (showErrorIcon) R.drawable.ic_gateway_error_notification
+                      else R.drawable.ic_service_notification
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Anthroid Gateway")
+            .setContentTitle(if (gatewayEnabled) "Anthroid Gateway" else "Anthroid")
             .setContentText(statusText)
             .setSmallIcon(iconRes)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -594,13 +629,18 @@ class GatewayForegroundService : Service() {
             })
             PROMOTED_MODE_COLORIZED -> builder
                 .setColorized(true)
-                .setColor(if (isConnected) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
+                .setColor(if (showErrorIcon) 0xFFC62828.toInt() else 0xFF2E7D32.toInt())
         }
         if (promotedMode() != PROMOTED_MODE_OFF) {
-            // Status bar chip text of a promoted notification
-            builder.addExtras(android.os.Bundle().apply {
-                putString(EXTRA_SHORT_CRITICAL_TEXT, if (isConnected) "Online" else "Offline")
-            })
+            // Status bar chip text of a promoted notification. "Offline" belongs to
+            // the gateway only; askbox reports a failure in the notification text.
+            val chip = when {
+                isOffline -> "Offline"
+                gatewayEnabled -> "Online"
+                askboxFailed -> "Askbox failed"
+                else -> "Online"
+            }
+            builder.addExtras(android.os.Bundle().apply { putString(EXTRA_SHORT_CRITICAL_TEXT, chip) })
         }
         return builder.build()
     }

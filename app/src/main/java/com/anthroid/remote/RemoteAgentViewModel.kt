@@ -17,8 +17,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -298,10 +301,15 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
                             com.anthroid.askbox.DeliveryState.UNREAD
                         }
                     } else null
-                    appendMessage(role, message.body, delivery)
+                    appendMessage(role, message.body, delivery, id = message.id)
                 }
                 messages.lastOrNull()?.let { history.markRead(threadId, it.seq) }
                 _connectionStatus.value = if (messages.isEmpty()) "connected · no messages yet" else "connected"
+                // Opening a conversation that holds a failed send clears the
+                // connection-failed reminder in the status bar.
+                if (_messages.value.any { it.delivery == com.anthroid.askbox.DeliveryState.FAILED }) {
+                    GatewayForegroundService.instance?.clearAskboxConnectionFailure()
+                }
                 // Live: a reply that arrives while this thread is open is appended
                 // straight away instead of waiting for the thread to be reopened.
                 askboxEventsJob?.cancel()
@@ -334,6 +342,35 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
      * "sending" state — and only an acknowledged row is written to history, so a
      * message can never look received when the server never accepted it.
      */
+    private val _askboxQuestion = MutableSharedFlow<AskboxMessage>(extraBufferCapacity = 4)
+    /** A question bubble was tapped: the fragment opens the dialog. */
+    val askboxQuestion: SharedFlow<AskboxMessage> = _askboxQuestion.asSharedFlow()
+
+    /** Tap on an agent bubble: open it if it is a question still awaiting an answer. */
+    fun onAssistantMessageClick(messageId: String) {
+        val history = AskboxHistory(getApplication())
+        val message = try { history.messageById(messageId) } finally { history.close() }
+        if (message != null && message.isQuestion && message.awaitsAnswer()) {
+            _askboxQuestion.tryEmit(message)
+        }
+    }
+
+    /** Answer an askbox question; the server closes it and appends the reply. */
+    fun submitAskboxAnswer(question: AskboxMessage, answersJson: String) {
+        val parsed = com.anthroid.askbox.AskboxAnswer.fromDialog(question, answersJson) ?: return
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(getApplication())
+        val url = prefs.getString(GatewayForegroundService.PREF_ASKBOX_URL, null)?.trim()
+        val token = prefs.getString(GatewayForegroundService.PREF_ASKBOX_DEVICE_TOKEN, null)?.trim()
+        if (url.isNullOrEmpty() || token.isNullOrEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                AskboxClient.create(getApplication(), url, token)
+                    .answer(question.id, parsed.first, parsed.second)
+            }.onSuccess { Log.i(TAG, "Answered askbox question ${question.id}") }
+                .onFailure { Log.w(TAG, "askbox answer failed: ${it.message}") }
+        }
+    }
+
     /** Tap on a failed bubble: resend the same message under the same id. */
     fun retryFailed(messageId: String) {
         val message = _messages.value.firstOrNull { it.id == messageId } ?: return
@@ -372,6 +409,7 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
             } catch (e: Exception) {
                 Log.w(TAG, "askbox send failed: ${e.message}")
                 updateDelivery(outgoing.id, com.anthroid.askbox.DeliveryState.FAILED)
+                GatewayForegroundService.instance?.reportAskboxConnectionFailure(e.message ?: "send failed")
             } finally {
                 _isSending.value = false
             }

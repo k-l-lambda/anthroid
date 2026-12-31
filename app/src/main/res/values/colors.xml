@@ -57,6 +57,7 @@
     <color name="icon_accent">#4A7DFF</color>
     <color name="remote_header_bg">#F3F4F6</color>
     <color name="remote_openclaw_bg">#FFF0F0</color>
+    <color name="remote_askbox_bg">#EFF5FE</color>
 
     <!-- Header (action bar). Day uses the library's blue bar; header_bg is only applied
          by the night theme. header_content tints the title and all menu icons, which
