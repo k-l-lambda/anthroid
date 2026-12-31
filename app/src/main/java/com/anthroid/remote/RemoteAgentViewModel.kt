@@ -301,7 +301,13 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
                             com.anthroid.askbox.DeliveryState.UNREAD
                         }
                     } else null
-                    appendMessage(role, message.body, delivery, id = message.id)
+                    appendMessage(
+                        role,
+                        message.body,
+                        delivery,
+                        id = message.id,
+                        timestamp = message.createdAtMs.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                    )
                 }
                 messages.lastOrNull()?.let { history.markRead(threadId, it.seq) }
                 _connectionStatus.value = if (messages.isEmpty()) "connected · no messages yet" else "connected"
@@ -318,7 +324,12 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
                         if (incoming.sessionId != threadId ||
                             incoming.role != AskboxMessage.ROLE_AGENT) return@collect
                         if (_messages.value.none { it.id == incoming.id }) {
-                            appendMessage(MessageRole.ASSISTANT, incoming.body, id = incoming.id)
+                            appendMessage(
+                                MessageRole.ASSISTANT,
+                                incoming.body,
+                                id = incoming.id,
+                                timestamp = incoming.createdAtMs.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                            )
                         }
                         val store = AskboxHistory(getApplication())
                         try {
@@ -468,8 +479,9 @@ class RemoteAgentViewModel(application: Application) : AndroidViewModel(applicat
         content: String,
         delivery: com.anthroid.askbox.DeliveryState? = null,
         id: String = java.util.UUID.randomUUID().toString(),
+        timestamp: Long = System.currentTimeMillis(),
     ): Message {
-        val message = Message(id = id, role = role, content = content, delivery = delivery)
+        val message = Message(id = id, role = role, content = content, delivery = delivery, timestamp = timestamp)
         _messages.value = _messages.value + message
         return message
     }
