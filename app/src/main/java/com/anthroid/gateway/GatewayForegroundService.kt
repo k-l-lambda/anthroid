@@ -106,10 +106,27 @@ class GatewayForegroundService : Service() {
             }
         }
 
-        /** Start from saved prefs (reads gateway_host/port/token). */
+        /**
+         * Start from saved prefs (reads gateway_host/port/token).
+         *
+         * A missing gateway_host is no longer a reason to return: askbox runs
+         * without a gateway, so the intent still goes out and the service
+         * decides what it has — gateway, askbox, or neither.
+         */
         fun start(context: Context) {
             val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
-            val host = prefs.getString("gateway_host", null) ?: return
+            val host = prefs.getString("gateway_host", null)
+            if (host == null) {
+                val intent = Intent(context, GatewayForegroundService::class.java).apply {
+                    action = ACTION_START
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                return
+            }
             val port = prefs.getString("gateway_port", "40445")?.toIntOrNull() ?: 40445
             val token = prefs.getString("gateway_token", null)?.takeIf { it.isNotEmpty() }
             // Reuse the persisted transport setting. Manual gateway connections default to TLS,
