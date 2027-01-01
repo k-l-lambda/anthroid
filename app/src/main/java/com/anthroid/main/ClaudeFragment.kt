@@ -28,6 +28,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import android.widget.ArrayAdapter
+import android.widget.BaseAdapter
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
@@ -884,6 +885,9 @@ class ClaudeFragment : Fragment() {
                     is ClaudeViewModel.SlashCommandEvent.ConnectRemote -> {
                         openRemoteAgentView(event.session)
                     }
+                    is ClaudeViewModel.SlashCommandEvent.AskboxWatches -> {
+                        showAskboxWatchesDialog()
+                    }
                 }
             }
         }
@@ -1423,6 +1427,151 @@ class ClaudeFragment : Fragment() {
      * Open one askbox thread in the conversation view (from the conversation list
      * or a notification tap). The thread id is a UUID and its label is `host/tmux`.
      */
+    /** One line of the `/askbox` list: a watch header, or one of its agents. */
+    private sealed class AskboxRow {
+        data class Watch(val host: String, val lastSeenMs: Long?) : AskboxRow()
+        data class Agent(
+            val threadId: String,
+            val label: String,
+            val lastAtMs: Long,
+            val lastSeq: Int,
+            val unread: Int,
+        ) : AskboxRow()
+    }
+
+    private fun elapsedShort(ms: Long): String {
+        val seconds = (ms / 1000).coerceAtLeast(0)
+        return when {
+            seconds < 60 -> "${seconds}s ago"
+            seconds < 3600 -> "${seconds / 60}m ago"
+            seconds < 86400 -> "${seconds / 3600}h ago"
+            else -> "${seconds / 86400}d ago"
+        }
+    }
+
+    /**
+     * `/askbox`: every watch that recently polled, how long ago it did, and the
+     * agent threads it runs (newest activity first). Tapping an agent opens its
+     * conversation. The list comes from `/v1/watches`; the unread counts are
+     * local, since the server does not track device reads per thread.
+     */
+    private fun showAskboxWatchesDialog() {
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(requireContext())
+        val url = prefs.getString(GatewayForegroundService.PREF_ASKBOX_URL, null)?.trim()
+        val token = prefs.getString(GatewayForegroundService.PREF_ASKBOX_DEVICE_TOKEN, null)?.trim()
+        if (url.isNullOrEmpty() || token.isNullOrEmpty()) {
+            Toast.makeText(requireContext(), "Askbox is not configured (/set-askbox-token)", Toast.LENGTH_LONG).show()
+            return
+        }
+        val progress = AlertDialog.Builder(requireContext())
+            .setTitle("Loading askbox watches...")
+            .setView(ProgressBar(requireContext()).apply { setPadding(48, 48, 48, 48) })
+            .setCancelable(true)
+            .show()
+        var dismissed = false
+        progress.setOnDismissListener { dismissed = true }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val payload = com.anthroid.askbox.AskboxClient.create(requireContext(), url, token).watches()
+                if (dismissed) return@launch
+                progress.dismiss()
+
+                val now = payload.optLong("now", System.currentTimeMillis())
+                val unreadByThread = mutableMapOf<String, Int>()
+                val history = com.anthroid.askbox.AskboxHistory(requireContext())
+                try {
+                    history.threads().forEach { unreadByThread[it.id] = it.unread }
+                } finally {
+                    history.close()
+                }
+
+                val rows = mutableListOf<AskboxRow>()
+                val watches = payload.optJSONArray("watches")
+                for (i in 0 until (watches?.length() ?: 0)) {
+                    val watch = watches!!.optJSONObject(i) ?: continue
+                    val host = watch.optString("host").ifEmpty { "(unknown)" }
+                    val seen = watch.optLong("lastSeenMs", 0L)
+                    rows.add(AskboxRow.Watch(host, seen.takeIf { it > 0 }))
+                    val agents = watch.optJSONArray("agents")
+                    for (j in 0 until (agents?.length() ?: 0)) {
+                        val agent = agents!!.optJSONObject(j) ?: continue
+                        val threadId = agent.optString("id")
+                        if (threadId.isEmpty()) continue
+                        rows.add(
+                            AskboxRow.Agent(
+                                threadId = threadId,
+                                label = agent.optString("label").ifEmpty { threadId },
+                                lastAtMs = agent.optLong("last_at_ms", 0L),
+                                lastSeq = agent.optInt("last_seq", 0),
+                                unread = unreadByThread[threadId] ?: 0,
+                            )
+                        )
+                    }
+                }
+                if (rows.isEmpty()) {
+                    Toast.makeText(requireContext(), "No watches yet", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+                showAskboxWatchesList(rows, now)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                progress.dismiss()
+                Log.w(TAG, "Failed to load askbox watches: ${e.message}")
+                if (!dismissed) {
+                    Toast.makeText(requireContext(), "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                progress.dismiss()
+            }
+        }
+    }
+
+    private fun showAskboxWatchesList(rows: List<AskboxRow>, now: Long) {
+        val density = resources.displayMetrics.density
+        val ctx = requireContext()
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = rows.size
+            override fun getItem(position: Int): Any = rows[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun isEnabled(position: Int) = rows[position] is AskboxRow.Agent
+
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val text = (convertView as? TextView) ?: TextView(ctx).apply {
+                    textSize = 14f
+                    setPadding((16 * density).toInt(), (6 * density).toInt(), (16 * density).toInt(), (6 * density).toInt())
+                }
+                when (val row = rows[position]) {
+                    is AskboxRow.Watch -> {
+                        val ago = row.lastSeenMs?.let { elapsedShort(now - it) } ?: "never"
+                        text.text = "${row.host}  ·  polled $ago"
+                        text.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+                        text.setTypeface(null, android.graphics.Typeface.BOLD)
+                        text.setBackgroundColor(ContextCompat.getColor(ctx, R.color.remote_header_bg))
+                    }
+                    is AskboxRow.Agent -> {
+                        val ago = if (row.lastAtMs > 0) elapsedShort(now - row.lastAtMs) else "no messages"
+                        val unread = if (row.unread > 0) "  ·  ${row.unread} unread" else ""
+                        val name = row.label.substringAfter('/', row.label)
+                        text.text = "    $name  ·  $ago$unread"
+                        text.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+                        text.setTypeface(null, android.graphics.Typeface.NORMAL)
+                        text.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                    }
+                }
+                return text
+            }
+        }
+        AlertDialog.Builder(requireContext())
+            .setTitle("Askbox watches")
+            .setAdapter(adapter) { _, which ->
+                (rows.getOrNull(which) as? AskboxRow.Agent)?.let { openAskboxThread(it.threadId, it.label) }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     fun openAskboxThread(threadId: String, label: String) {
         val session = RemoteSessionInfo(
             sessionKey = threadId,

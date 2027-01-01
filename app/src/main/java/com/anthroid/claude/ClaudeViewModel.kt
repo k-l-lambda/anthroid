@@ -93,6 +93,8 @@ class ClaudeViewModel(application: Application) : AndroidViewModel(application) 
     sealed class SlashCommandEvent {
         data class ListRemotes(val hostname: String?) : SlashCommandEvent()
         data class ConnectRemote(val session: RemoteSessionInfo) : SlashCommandEvent()
+        /** `/askbox`: show the watches and their agents. */
+        object AskboxWatches : SlashCommandEvent()
     }
     private val _slashCommandEvent = MutableSharedFlow<SlashCommandEvent>(extraBufferCapacity = 1)
     val slashCommandEvent: SharedFlow<SlashCommandEvent> = _slashCommandEvent.asSharedFlow()
@@ -1342,6 +1344,10 @@ class ClaudeViewModel(application: Application) : AndroidViewModel(application) 
             "/set-gateway" -> {
                 val args = parts.getOrNull(1)?.trim() ?: ""
                 handleSetGateway(args)
+                true
+            }
+            "/askbox", "/watches" -> {
+                _slashCommandEvent.tryEmit(SlashCommandEvent.AskboxWatches)
                 true
             }
             "/set-askbox-token" -> {

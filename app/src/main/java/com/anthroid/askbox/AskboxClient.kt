@@ -98,6 +98,14 @@ class AskboxClient(
         JSONObject(get("v1/health"))
     }
 
+    /**
+     * GET /v1/watches: agent watches (by host) with the threads each runs,
+     * newest contact first — what the app's `/askbox` list renders.
+     */
+    suspend fun watches(): JSONObject = withContext(Dispatchers.IO) {
+        JSONObject(get("v1/watches"))
+    }
+
     /** GET /v1/threads/{id}: label, counts and the agent's read cursor. */
     suspend fun threadInfo(threadId: String): JSONObject = withContext(Dispatchers.IO) {
         JSONObject(get("v1/threads/$threadId"))
