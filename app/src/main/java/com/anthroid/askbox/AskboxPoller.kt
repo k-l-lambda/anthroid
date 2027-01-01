@@ -26,6 +26,8 @@ class AskboxPoller(
     private val gateway: AskboxGateway,
     private val history: AskboxHistory,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Idle ceiling; the settings screen sets it (default [MAX_IDLE_INTERVAL_MS]). */
+    private val maxIdleIntervalMs: Long = MAX_IDLE_INTERVAL_MS,
 ) {
     companion object {
         private const val TAG = "AskboxPoller"
@@ -86,7 +88,7 @@ class AskboxPoller(
                     since = next
                     gateway.ack(next)
                 }
-                val cap = if (inForeground?.invoke() == true) FOREGROUND_MAX_INTERVAL_MS else MAX_IDLE_INTERVAL_MS
+                val cap = if (inForeground?.invoke() == true) FOREGROUND_MAX_INTERVAL_MS else maxIdleIntervalMs
                 onStatus?.invoke("Connected · next poll ${interval / 1000}s")
                 if (wait == 0 && page.items.isEmpty()) {
                     interval = interval.coerceAtMost(cap)
@@ -103,7 +105,7 @@ class AskboxPoller(
                 onStatus?.invoke("connection failed: $reason")
                 Log.w(TAG, "Poll failed: $reason")
                 delay(interval)
-                interval = (interval * 2).coerceAtMost(MAX_IDLE_INTERVAL_MS)
+                interval = (interval * 2).coerceAtMost(maxIdleIntervalMs)
             }
         }
     }

@@ -390,6 +390,38 @@ public class SettingsActivity extends AppCompatActivity {
             };
             if (urlPref != null) urlPref.setOnPreferenceChangeListener(restartPoller);
             if (tokenPref != null) tokenPref.setOnPreferenceChangeListener(restartPoller);
+
+            androidx.preference.EditTextPreference maxIntervalPref = findPreference("askbox_max_interval_s");
+            if (maxIntervalPref != null) {
+                maxIntervalPref.setSummaryProvider(preference -> {
+                    String val = ((androidx.preference.EditTextPreference) preference).getText();
+                    return (val != null && !val.trim().isEmpty())
+                        ? val.trim() + " s while idle"
+                        : "120 s while idle (default)";
+                });
+                maxIntervalPref.setOnPreferenceChangeListener((preference, newValue) -> {
+                    long seconds;
+                    try {
+                        seconds = Long.parseLong(((String) newValue).trim());
+                    } catch (NumberFormatException e) {
+                        seconds = -1;
+                    }
+                    if (seconds < 5 || seconds > 3600) {
+                        Toast.makeText(context, "Enter a value between 5 and 3600 seconds", Toast.LENGTH_SHORT).show();
+                        return false;
+                    }
+                    // Accept a normalised value, then restart the poller so the
+                    // new ceiling applies without waiting for the next boot.
+                    androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+                        .edit().putString(preference.getKey(), String.valueOf(seconds)).apply();
+                    if (androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+                            .getBoolean("askbox_enabled", false)) {
+                        com.anthroid.gateway.GatewayForegroundService.Companion.stopAskbox(context);
+                        com.anthroid.gateway.GatewayForegroundService.Companion.startAskbox(context);
+                    }
+                    return true;
+                });
+            }
         }
 
         private void configureTermuxAPIPreference(@NonNull Context context) {

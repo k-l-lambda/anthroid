@@ -43,6 +43,11 @@ class GatewayForegroundService : Service() {
         const val PREF_ASKBOX_ENABLED = "askbox_enabled"
         const val PREF_ASKBOX_URL = "askbox_url"
         const val PREF_ASKBOX_DEVICE_TOKEN = "askbox_device_token"
+        /** Idle poll ceiling in seconds, set from Settings (default 120). */
+        const val PREF_ASKBOX_MAX_INTERVAL_S = "askbox_max_interval_s"
+        const val DEFAULT_ASKBOX_MAX_INTERVAL_S = 120L
+        private const val MIN_ASKBOX_MAX_INTERVAL_S = 5L
+        private const val MAX_ASKBOX_MAX_INTERVAL_S = 3600L
         // Skip exact noise messages from monitoring/heartbeat crons (full match only)
         private val NOISE_MESSAGES = setOf(
             "HEARTBEAT_OK", "PONG", "NO",
@@ -281,10 +286,21 @@ class GatewayForegroundService : Service() {
         startAskbox(url, token)
     }
 
+    private fun askboxMaxIntervalMs(context: Context): Long {
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        val raw = prefs.getString(PREF_ASKBOX_MAX_INTERVAL_S, null)?.trim()
+        val seconds = raw?.toLongOrNull() ?: DEFAULT_ASKBOX_MAX_INTERVAL_S
+        return seconds.coerceIn(MIN_ASKBOX_MAX_INTERVAL_S, MAX_ASKBOX_MAX_INTERVAL_S) * 1000
+    }
+
     private fun startAskbox(url: String, token: String) {
         askboxPoller?.stop()
         val history = askboxHistory ?: AskboxHistory(applicationContext).also { askboxHistory = it }
-        val poller = AskboxPoller(AskboxClient.create(applicationContext, url, token), history)
+        val poller = AskboxPoller(
+            AskboxClient.create(applicationContext, url, token),
+            history,
+            maxIdleIntervalMs = askboxMaxIntervalMs(applicationContext),
+        )
         poller.onStatus = { status ->
             askboxStatus = status
             updateServiceNotification("Askbox · $status")

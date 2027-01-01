@@ -131,6 +131,14 @@
             app:summary="Device token issued by the askbox server"
             app:dependency="askbox_enabled"/>
 
+        <EditTextPreference
+            app:key="askbox_max_interval_s"
+            app:title="Max poll interval (seconds)"
+            app:defaultValue="120"
+            app:dialogMessage="Longest wait between polls while idle. 5–3600; smaller is faster but wakes the radio more often."
+            app:summary="Idle poll ceiling; default 120 s"
+            app:dependency="askbox_enabled"/>
+
     </PreferenceCategory>
 
     <PreferenceCategory
