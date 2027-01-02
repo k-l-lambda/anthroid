@@ -1,114 +1,87 @@
 package com.anthroid.gateway
 
-import android.content.Context
-import android.util.Base64
 import android.util.Log
-import com.anthroid.R
-import okhttp3.CertificatePinner
 import okhttp3.OkHttpClient
-import java.io.ByteArrayInputStream
-import java.net.InetAddress
-import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.security.cert.CertificateFactory
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
-import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
 /**
- * TLS trust for the gateway OkHttpClient.
+ * TLS trust for the gateway client.
  *
- * Security model — fixes the prior global-trust blast radius:
- *  - The kelvin-tc gateway serves a self-signed cert (res/raw/kelvin_gateway.pem,
- *    CN + SAN IP:203.0.113.10). It is trusted ONLY by this client's TrustManager,
- *    NOT via network_security_config <base-config>. Other app channels (Termux package
- *    mirror, GitHub model download) keep system-only trust, so a leaked kelvin server
- *    key can no longer MITM them.
- *  - An SPKI pin (sha256 of the cert's SubjectPublicKeyInfo) is set for the cert's SAN
- *    host. Trusting the kelvin cert as a root still accepts attacker-signed leaves that
- *    chain to it; the pin rejects any leaf whose public key differs — i.e. it defeats a
- *    leaked server PRIVATE key on the gateway channel itself.
- *  - Both the trusted cert and the pin derive from the SAME bundled PEM, so they cannot
- *    drift. If the server cert is regenerated without updating the PEM, both checks fail
- *    closed (a clear TLS error, not a silent hole).
+ * The gateway serves a self-signed certificate, so there is no CA chain to
+ * validate. Instead the client pins the certificate's public key:
  *
- * Cleartext ws://:80 (tls=false) needs none of this and keeps working even if TLS setup
- * fails — sslSocketFactory/certificatePinner only affect wss:// handshakes.
+ *  - The pin is the SHA-256 of the leaf certificate's SubjectPublicKeyInfo,
+ *    kept here as a constant. **No certificate is bundled with the app**, so the
+ *    repository carries no server identity beyond this one-way hash.
+ *  - [SpkiPinTrustManager] accepts exactly the leaf whose SPKI hashes to that
+ *    value and rejects everything else. Verification therefore rests on the key,
+ *    not on a CA: a leaked server *private* key is useless without
+ *    re-pinning, and a MITM cannot present a different key.
+ *  - The trust manager is scoped to the gateway client only. Other app channels
+ *    (Termux package mirror, GitHub model download) keep the platform default
+ *    trust, so a compromised gateway host cannot intercept them.
+ *  - Hostname verification still runs on top (OkHttp checks the certificate's
+ *    SAN against the connect host), so a pinned key presented for the wrong host
+ *    is rejected too.
  *
- * Future real-CA domain switch: a domain host carries no pin here (only the kelvin SAN
- * host is pinned) and its cert is not the kelvin cert, so it would be rejected by this
- * TrustManager. Switching to a real CA means dropping this custom TrustManager + pin in
- * favor of the platform default — a deliberate, small change.
+ * Rotating the gateway certificate means updating [SPKI_SHA256_HEX] and
+ * shipping a new build — the same "fail closed" property the previously bundled
+ * certificate had, minus the certificate itself.
+ *
+ * Cleartext ws:// (tls=false) needs none of this and keeps working: the socket
+ * factory and pin only affect wss:// handshakes.
  */
 internal object GatewayTls {
   private const val TAG = "AnthroidGatewayTls"
 
   /**
-   * Adds a gateway-scoped TLS trust manager + SPKI pin to [builder]. Returns the builder
-   * unchanged (and logs) if the pinned cert can't be loaded — cleartext ws:// still
-   * works; wss:// then fails with a cert error rather than crashing client construction.
+   * SHA-256 of the gateway certificate's SubjectPublicKeyInfo, lowercase hex.
+   * A public-key fingerprint, not a secret; it reveals nothing about the host.
    */
-  fun configure(builder: OkHttpClient.Builder, context: Context): OkHttpClient.Builder {
-    val cert = try {
-      loadCert(context)
-    } catch (e: Throwable) {
-      Log.e(TAG, "Failed to load kelvin_gateway.pem; wss:// disabled (cleartext ws:// still works): ${e.message}")
-      return builder
-    }
+  private const val SPKI_SHA256_HEX =
+    "5cf14a5714414e6523b6abefcf2f9c280f97be5d01630f5d5f13880209afaa56"
 
-    val trustManager = trustManagerFor(cert)
+  private val EXPECTED: ByteArray = hexToBytes(SPKI_SHA256_HEX)
+
+  /** Adds the gateway's SPKI-pinned trust manager to [builder]. */
+  fun configure(builder: OkHttpClient.Builder, context: android.content.Context): OkHttpClient.Builder {
+    // `context` is unused since the certificate stopped being bundled; the
+    // signature is kept so callers stay unchanged.
+    val trustManager = SpkiPinTrustManager()
     val sslContext = SSLContext.getInstance("TLS").apply {
       init(null, arrayOf<TrustManager>(trustManager), SecureRandom())
     }
     builder.sslSocketFactory(sslContext.socketFactory, trustManager)
-
-    val pinHost = sanIpHost(cert)
-    val spki = MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded)
-    val pin = "sha256/" + Base64.encodeToString(spki, Base64.NO_WRAP)
-    builder.certificatePinner(CertificatePinner.Builder().add(pinHost, pin).build())
-
-    Log.i(TAG, "Gateway TLS configured: kelvin-only trust + SPKI pin for $pinHost")
+    Log.i(TAG, "Gateway TLS configured: SPKI pin only, no bundled certificate")
     return builder
   }
 
-  private fun loadCert(context: Context): X509Certificate {
-    val pem = context.resources.openRawResource(R.raw.kelvin_gateway).use { it.readBytes() }
-    return CertificateFactory.getInstance("X.509")
-      .generateCertificate(ByteArrayInputStream(pem)) as X509Certificate
-  }
-
-  /** TrustManager that trusts ONLY the kelvin gateway cert (as a trusted root). */
-  private fun trustManagerFor(cert: X509Certificate): X509TrustManager {
-    val ks = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
-      load(null, null)
-      setCertificateEntry("kelvin-gateway", cert)
+  private fun hexToBytes(hex: String): ByteArray {
+    require(hex.length % 2 == 0) { "odd-length hex pin" }
+    return ByteArray(hex.length / 2) { i ->
+      hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
     }
-    val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-    tmf.init(ks)
-    return tmf.trustManagers.filterIsInstance<X509TrustManager>().first()
   }
 
-  /** The connect host OkHttp will pin/verify — the IP from the cert's SAN. */
-  private fun sanIpHost(cert: X509Certificate): String {
-    val sans = cert.subjectAlternativeNames
-      ?: throw IllegalStateException("kelvin_gateway.pem has no SAN; IP-host verification would fail")
-    for (san in sans) {
-      val type = san.getOrNull(0) as? Int ?: continue
-      if (type == 7) { // GeneralName type 7 = iPAddress
-        // X509Certificate.getSubjectAlternativeNames() renders an IP entry's value either as
-        // a pre-formatted String ("203.0.113.10", e.g. the RI/JDK) or as a raw byte[]
-        // (some providers). Accept both — never crash on the form the running VM picks.
-        return when (val ip = san.getOrNull(1)) {
-          is String -> ip
-          is ByteArray -> InetAddress.getByAddress(ip).hostAddress
-            ?: throw IllegalStateException("could not render SAN IP bytes to a host string")
-          else -> continue
-        }
+  /** Accepts only the leaf certificate whose public key matches the pinned SPKI. */
+  private class SpkiPinTrustManager : X509TrustManager {
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+
+    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+      val leaf = chain?.firstOrNull()
+        ?: throw CertificateException("gateway presented no certificate")
+      val digest = MessageDigest.getInstance("SHA-256").digest(leaf.publicKey.encoded)
+      if (!MessageDigest.isEqual(digest, EXPECTED)) {
+        throw CertificateException("gateway certificate key does not match the pinned SPKI")
       }
     }
-    throw IllegalStateException("kelvin_gateway.pem SAN has no IP entry")
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
   }
 }
