@@ -53,6 +53,7 @@ class MainPagerActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "MainPagerActivity"
         private const val PREF_BG_ACTIVITY_PROMPT_OFF = "bg_activity_prompt_off"
+        private const val PREF_ASKBOX_BATTERY_PROMPT_SHOWN = "askbox_battery_prompt_shown"
     }
 
     private var termuxService: TermuxService? = null
@@ -253,6 +254,43 @@ class MainPagerActivity : AppCompatActivity() {
         GatewayForegroundService.askboxFocusedThread?.let {
             GatewayForegroundService.cancelAskboxNotification(this, it)
         }
+        maybePromptAskboxBatteryExemption()
+    }
+
+    /**
+     * askbox only receives while its foreground service survives. Doze and OEM
+     * battery managers can still stop it, so ask once for the exemption — and
+     * keep the service (and its alarm) armed either way.
+     */
+    private fun maybePromptAskboxBatteryExemption() {
+        if (!com.anthroid.askbox.AskboxKeepAlive.isEnabled(this)) return
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+        if (prefs.getBoolean(PREF_ASKBOX_BATTERY_PROMPT_SHOWN, false)) return
+        val power = getSystemService(android.os.PowerManager::class.java)
+        if (power?.isIgnoringBatteryOptimizations(packageName) == true) return
+        prefs.edit().putBoolean(PREF_ASKBOX_BATTERY_PROMPT_SHOWN, true).apply()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Let askbox receive in the background")
+            .setMessage(
+                "askbox keeps polling through a foreground service. Battery " +
+                    "optimisation can still stop it while the screen is off, which " +
+                    "delays or loses messages.\n\nAllow Anthroid to run without " +
+                    "battery restrictions to keep receiving agent replies."
+            )
+            .setPositiveButton("Allow") { _, _ ->
+                try {
+                    startActivity(
+                        Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                            .setData(Uri.fromParts("package", packageName, null))
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cannot open battery settings: ${e.message}")
+                }
+                // Whatever the user answers, keep the wake-up alarm armed.
+                com.anthroid.askbox.AskboxKeepAlive.scheduleAlarm(this)
+            }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     override fun onNewIntent(intent: Intent?) {

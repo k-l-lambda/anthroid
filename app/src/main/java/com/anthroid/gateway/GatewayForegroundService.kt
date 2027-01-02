@@ -175,10 +175,16 @@ class GatewayForegroundService : Service() {
         }
     }
 
+    /** Poll now: used by the Doze wake-up alarm. */
+    fun nudgeAskbox() {
+        askboxPoller?.nudge()
+    }
+
     /** Stop the askbox poller; the service keeps running if the gateway still uses it. */
     fun stopAskboxPolling() {
         askboxPoller?.stop()
         askboxPoller = null
+        com.anthroid.askbox.AskboxKeepAlive.cancelAlarm(applicationContext)
         if (gatewayManager == null) stopSelf()
     }
 
@@ -311,6 +317,9 @@ class GatewayForegroundService : Service() {
         poller.inForeground = { ScreenAutomationOverlay.isAppInForeground && askboxFocusedThread != null }
         poller.start(serviceScope)
         askboxPoller = poller
+        // Doze safety net: one exact wake-up per interval keeps delivery going
+        // when the process survives but coroutine timers are stretched.
+        com.anthroid.askbox.AskboxKeepAlive.scheduleAlarm(applicationContext)
         Log.i(TAG, "askbox polling $url")
     }
 
@@ -420,6 +429,22 @@ class GatewayForegroundService : Service() {
             }
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
+    }
+
+    /**
+     * The task was swiped away. `START_STICKY` usually brings the process back,
+     * but several OEMs kill it outright; a short alarm restarts the poller
+     * either way. The alarm is cancelled again once polling resumes.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (com.anthroid.askbox.AskboxKeepAlive.isEnabled(this)) {
+            Log.i(TAG, "task removed: re-arming askbox restart")
+            com.anthroid.askbox.AskboxKeepAlive.scheduleAlarm(
+                applicationContext,
+                com.anthroid.askbox.AskboxKeepAlive.RESTART_DELAY_MS,
+            )
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

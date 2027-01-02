@@ -52,6 +52,30 @@ class AskboxPoller(
     private var job: Job? = null
     private var interval = MIN_ACTIVE_INTERVAL_MS
 
+    /** Set by [nudge]: cut the current sleep short so the next poll happens now. */
+    @Volatile private var wakeRequested = false
+
+    /**
+     * Poll now instead of waiting out the retreat. Called when a Doze wake-up
+     * alarm fires, so a poll that Doze stretched does not stay stretched.
+     */
+    fun nudge() {
+        wakeRequested = true
+    }
+
+    private suspend fun sleepWithWake(totalMs: Long) {
+        var remaining = totalMs
+        while (remaining > 0) {
+            if (wakeRequested) {
+                wakeRequested = false
+                return
+            }
+            val step = minOf(1_000L, remaining)
+            delay(step)
+            remaining -= step
+        }
+    }
+
     /** Cursor to resume from; a fresh process starts at the newest stored row. */
     private fun resumeCursor(): Long = history.maxSeq()
 
@@ -92,7 +116,7 @@ class AskboxPoller(
                 onStatus?.invoke("Connected · next poll ${interval / 1000}s")
                 if (wait == 0 && page.items.isEmpty()) {
                     interval = interval.coerceAtMost(cap)
-                    delay(interval)
+                    sleepWithWake(interval)
                     interval = (interval * 2).coerceAtMost(cap)
                 } else if (wait == 0) {
                     delay(500)
@@ -104,7 +128,7 @@ class AskboxPoller(
                 val reason = err.message ?: err.javaClass.simpleName
                 onStatus?.invoke("connection failed: $reason")
                 Log.w(TAG, "Poll failed: $reason")
-                delay(interval)
+                sleepWithWake(interval)
                 interval = (interval * 2).coerceAtMost(maxIdleIntervalMs)
             }
         }

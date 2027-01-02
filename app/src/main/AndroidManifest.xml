@@ -257,6 +257,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- Restarts askbox polling at boot and on each Doze wake-up alarm. -->
+        <receiver
+            android:name=".askbox.AskboxAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".shared.activities.ReportActivity$ReportActivityBroadcastReceiver"
             android:exported="false" />
